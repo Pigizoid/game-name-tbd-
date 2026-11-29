@@ -1,6 +1,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #define NOMINMAX
 
+#include "rogu_graphics.h"
+
 #include <windows.h>
 #include <vector>
 #include <random>
@@ -1168,6 +1170,7 @@ struct WindowData{
     Input input;
 };
 WindowData WINDOWDATA;
+HWND GRAPHICS_WINDOW = nullptr;
 
 
 
@@ -3431,10 +3434,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             PAINTSTRUCT Paint;
             HDC hdc = BeginPaint(hwnd, &Paint);
             
-            WINDOWBUFFER.clear();
-            
-            renderScene();
-
             StretchDIBits(
                 hdc,
                 0, 0, WIDTH, HEIGHT,
@@ -3534,8 +3533,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 }
 
 
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
+bool initialise_graphics_window()
 {
+    HINSTANCE hInstance = GetModuleHandleA(nullptr);
+    int nCmdShow = SW_SHOWDEFAULT;
+
     LASTTIME = std::chrono::high_resolution_clock::now();
     LASTTIME_FRAME = LASTTIME;
     
@@ -3591,7 +3593,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
         char buf[256];
         sprintf(buf, "RegisterClass failed: %lu", err);
         MessageBoxA(NULL, buf, "Error", MB_OK);
-        return 0;
+        return false;
     }
 
     HWND hwnd = CreateWindowExA(
@@ -3612,19 +3614,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
         char buf[256];
         sprintf(buf, "CreateWindowEx failed: %lu", err);
         MessageBoxA(NULL, buf, "Error", MB_OK);
-        return 0;
+        return false;
     }
 
-    ShowWindow(hwnd, nCmdShow);
-
-    MSG msg;
-    while (GetMessage(&msg, nullptr, 0, 0))
-    {
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
-    }
-
-    return 0;
+    GRAPHICS_WINDOW = hwnd;
+    ShowWindow(GRAPHICS_WINDOW, nCmdShow);
+    UpdateWindow(GRAPHICS_WINDOW);
+    return true;
 }
 
 
@@ -3653,20 +3649,227 @@ void poll_events()
 
 namespace Graphics {
 
-    bool init();
+    namespace {
+        Input public_input;
 
-    void poll_events();
+        struct CachedMesh {
+            uint64_t revision = UINT64_MAX;
+            std::vector<::Triangle3D> triangles;
+        };
 
-    bool should_close();
+        std::unordered_map<const Mesh*, CachedMesh> mesh_cache;
+        std::unordered_map<const Mesh*, MeshId> mesh_ids;
+        MeshId next_mesh_id = 0;
+    }
 
-    const Input& get_input();
+    void RenderList::clear()
+    {
+        items.clear();
+    }
 
-    double delta_time();
+    InstanceId RenderList::submit(const Mesh& mesh, const Transform& transform)
+    {
+        items.push_back({&mesh, transform});
+        return static_cast<InstanceId>(items.size() - 1);
+    }
 
-    void begin_frame();
+    bool RenderList::set_position(InstanceId instance, Vec3 position)
+    {
+        if (instance >= items.size()) {
+            return false;
+        }
+        items[instance].transform.position = position;
+        return true;
+    }
 
-    void present();
+    bool RenderList::set_rotation(InstanceId instance, Vec3 rotation)
+    {
+        if (instance >= items.size()) {
+            return false;
+        }
+        items[instance].transform.rotation = rotation;
+        return true;
+    }
 
-    void shutdown();
+    bool RenderList::set_scale(InstanceId instance, Vec3 scale)
+    {
+        if (instance >= items.size()) {
+            return false;
+        }
+        items[instance].transform.scale = scale;
+        return true;
+    }
+
+    MeshId mesh_id(const Mesh& mesh)
+    {
+        auto [it, inserted] = mesh_ids.emplace(&mesh, next_mesh_id);
+        if (inserted) {
+            ++next_mesh_id;
+        }
+        return it->second;
+    }
+
+    void mark_mesh_changed(Mesh& mesh)
+    {
+        ++mesh.revision;
+    }
+
+    bool Input::key_down(Key key) const
+    {
+        const ::Input* input = static_cast<const ::Input*>(implementation_state);
+        if (input == nullptr) {
+            return false;
+        }
+
+        int button = -1;
+        switch (key) {
+            case Key::W:      button = ::Button::W; break;
+            case Key::A:      button = ::Button::A; break;
+            case Key::S:      button = ::Button::S; break;
+            case Key::D:      button = ::Button::D; break;
+            case Key::Escape: button = ::Button::Escape; break;
+        }
+
+        return button >= 0 && input->keyBoard[button].held != 0;
+    }
+
+    const Input& get_input()
+    {
+        public_input.implementation_state = &WINDOWDATA.input;
+        return public_input;
+    }
+
+    bool init()
+    {
+        return initialise_graphics_window();
+    }
+
+    void poll_events()
+    {
+        ::poll_events();
+    }
+
+    bool should_close()
+    {
+        return !WINDOWDATA.running;
+    }
+
+    double delta_time()
+    {
+        return DELTATIME;
+    }
+
+    void begin_frame()
+    {
+        WINDOWBUFFER.clear();
+    }
+
+    void render(const RenderList& render_list)
+    {
+        ::triangles.clear();
+        ::meshes.clear();
+
+        for (const RenderItem& item : render_list.items) {
+            if (item.mesh == nullptr) {
+                continue;
+            }
+
+            const Mesh& mesh = *item.mesh;
+            CachedMesh& cached = mesh_cache[&mesh];
+
+            if (cached.revision != mesh.revision) {
+                cached.triangles.clear();
+
+                for (const std::array<int, 3>& indices : mesh.triangles) {
+                    if (indices[0] < 0 || indices[1] < 0 || indices[2] < 0 ||
+                        indices[0] >= static_cast<int>(mesh.vertices.size()) ||
+                        indices[1] >= static_cast<int>(mesh.vertices.size()) ||
+                        indices[2] >= static_cast<int>(mesh.vertices.size())) {
+                        continue;
+                    }
+
+                    auto vertex = [&](int index) {
+                        const Vec3& value = mesh.vertices[index];
+                        return std::tuple<double, double, double>(value.x, value.y, value.z);
+                    };
+
+                    cached.triangles.push_back(::create_basic_tri(
+                        vertex(indices[0]), vertex(indices[1]), vertex(indices[2]),
+                        std::tuple<int, int, int, double>(
+                            mesh.colour.r, mesh.colour.g, mesh.colour.b, mesh.colour.a)
+                    ));
+                }
+
+                cached.revision = mesh.revision;
+            }
+
+            const int first_triangle = static_cast<int>(::triangles.size());
+            ::triangles.insert(::triangles.end(), cached.triangles.begin(), cached.triangles.end());
+
+            Quaternion rotation = Quaternion::identity();
+            rotation = fromAxisAngle({1, 0, 0}, item.transform.rotation.x) * rotation;
+            rotation = fromAxisAngle({0, 1, 0}, item.transform.rotation.y) * rotation;
+            rotation = fromAxisAngle({0, 0, 1}, item.transform.rotation.z) * rotation;
+            rotation = rotation.normalized();
+
+            for (int triangle_index = first_triangle;
+                 triangle_index < static_cast<int>(::triangles.size());
+                 ++triangle_index) {
+                Triangle3D& triangle = ::triangles[triangle_index];
+                Point3D* triangle_points[] = {
+                    &triangle.point1, &triangle.point2, &triangle.point3
+                };
+
+                for (Point3D* point : triangle_points) {
+                    ::Vec3 local_point{
+                        point->x * item.transform.scale.x,
+                        point->y * item.transform.scale.y,
+                        point->z * item.transform.scale.z
+                    };
+                    ::Vec3 rotated_point = rotateVec(rotation, local_point);
+
+                    point->x = rotated_point.x + item.transform.position.x;
+                    point->y = rotated_point.y + item.transform.position.y;
+                    point->z = rotated_point.z + item.transform.position.z;
+                }
+            }
+
+            const int triangle_count = static_cast<int>(::triangles.size()) - first_triangle;
+            if (triangle_count > 0) {
+                ::create_mesh("render_list_mesh", triangle_count);
+            }
+        }
+
+        ::renderScene();
+    }
+
+    void present()
+    {
+        if (GRAPHICS_WINDOW != nullptr) {
+            InvalidateRect(GRAPHICS_WINDOW, nullptr, FALSE);
+            UpdateWindow(GRAPHICS_WINDOW);
+        }
+    }
+
+    void shutdown()
+    {
+        if (GRAPHICS_WINDOW != nullptr) {
+            DestroyWindow(GRAPHICS_WINDOW);
+            GRAPHICS_WINDOW = nullptr;
+        }
+
+        if (WINDOWBUFFER.colour_buffer != nullptr) {
+            VirtualFree(WINDOWBUFFER.colour_buffer, 0, MEM_RELEASE);
+            WINDOWBUFFER.colour_buffer = nullptr;
+        }
+        if (WINDOWBUFFER.z_buffer != nullptr) {
+            VirtualFree(WINDOWBUFFER.z_buffer, 0, MEM_RELEASE);
+            WINDOWBUFFER.z_buffer = nullptr;
+        }
+        if (WINDOWBUFFER.transparency_buffer != nullptr) {
+            VirtualFree(WINDOWBUFFER.transparency_buffer, 0, MEM_RELEASE);
+            WINDOWBUFFER.transparency_buffer = nullptr;
+        }
+    }
 
 }

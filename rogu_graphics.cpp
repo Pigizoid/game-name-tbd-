@@ -1,0 +1,3672 @@
+#define _CRT_SECURE_NO_WARNINGS
+#define NOMINMAX
+
+#include <windows.h>
+#include <vector>
+#include <random>
+#include <iostream>
+#include <string>
+#include <tuple>
+#include <cmath>
+#include <chrono>
+#include <set>
+#include <unordered_set>
+#include <unordered_map>
+#include <cstdint>
+#include <algorithm>
+
+#include <thread>
+#include <queue>
+#include <mutex>
+#include <condition_variable>
+#include <functional>
+
+
+
+#include <cassert>
+double PI = 3.141592654;
+
+const unsigned int THREAD_COUNT = std::max(1u, std::thread::hardware_concurrency()); //to prevent 0 threads
+
+class ThreadPool { 
+public:
+    ThreadPool(size_t numThreads) : stop(false), activeJobs(0) {
+        for (size_t i = 0; i < numThreads; ++i) {
+            workers.emplace_back([this]() {
+                while (true) {
+                    std::function<void()> job;
+
+                    {
+                        std::unique_lock<std::mutex> lock(mutex);
+                        cv.wait(lock, [this]() {
+                            return stop || !jobs.empty();
+                        });
+
+                        if (stop && jobs.empty())
+                            return;
+
+                        job = std::move(jobs.front());
+                        jobs.pop();
+                        ++activeJobs;
+                    }
+
+                    job();  // execute outside lock
+
+                    {
+                        std::unique_lock<std::mutex> lock(mutex);
+                        --activeJobs;
+                        if (jobs.empty() && activeJobs == 0)
+                            doneCv.notify_all();
+                    }
+                }
+            });
+        }
+    }
+
+    ~ThreadPool() {
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            stop = true;
+        }
+        cv.notify_all();
+        for (auto& t : workers)
+            t.join();
+    }
+
+    void enqueue(std::function<void()> job) {
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            jobs.push(std::move(job));
+        }
+        cv.notify_one();
+    }
+
+    void wait() {
+        std::unique_lock<std::mutex> lock(mutex);
+        doneCv.wait(lock, [this]() {
+            return jobs.empty() && activeJobs == 0;
+        });
+    }
+
+private:
+    std::vector<std::thread> workers;
+    std::queue<std::function<void()>> jobs;
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::condition_variable doneCv;
+
+    bool stop;
+    size_t activeJobs;
+};
+
+ThreadPool pool(std::thread::hardware_concurrency());
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+double FPS = 100.0;
+double TARGETFPS = 100;
+int FRAMECOUNT = 0;
+double DELTATIME = 0.0;
+std::chrono::high_resolution_clock::time_point LASTTIME;
+std::chrono::high_resolution_clock::time_point LASTTIME_FRAME;
+
+
+//#include <math.h>
+
+// optionally use build command "-mwindows" to remove console (not currently used)
+
+static const int WIDTH  = 800;
+static const int HEIGHT = 800;
+
+static const double half_W = 0.5*WIDTH;
+static const double half_H = 0.5*HEIGHT;
+
+
+
+
+struct Button
+{
+	
+	unsigned char pressed = 0;	//true in the first frame it is pressed
+	unsigned char held = 0;		//true while is pressed
+	unsigned char released = 0;	//true while is released
+	unsigned char altWasDown = 0; //true if alt was down while pressed
+
+	enum
+	{
+		A = 0,
+		B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+		NR0, NR1, NR2, NR3, NR4, NR5, NR6, NR7, NR8, NR9,
+		Space,
+		Enter,
+		Escape,
+		Up,
+		Down,
+		Left,
+		Right,
+		Shift,
+		BackSpace, //next line 
+		Plus_Equal,
+		Period_RightArrow,
+		Minus_Underscore,
+		Comma_LeftArrow,
+		SemiColon,
+		Question_BackSlash,
+		Tilde,
+		Quotes,
+		Slash,
+		SquareBracketsOpen,
+		SquareBracketsClose,
+		BUTTONS_COUNT, //
+	};
+
+	static constexpr int buttonValues[BUTTONS_COUNT] =
+	{
+		'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
+		'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+		'0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+		VK_SPACE, VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SHIFT,
+		VK_BACK, VK_OEM_PLUS, VK_OEM_PERIOD, VK_OEM_MINUS, VK_OEM_COMMA, VK_OEM_1, VK_OEM_2, VK_OEM_3,
+		VK_OEM_7, VK_OEM_5, VK_OEM_4, VK_OEM_6,
+	};
+    
+    static constexpr const char* buttonNames[BUTTONS_COUNT] =
+	{
+		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L",
+		"M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+		"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+		"SPACE", "RETURN", "ESCAPE", "UP", "DOWN", "LEFT", "RIGHT", "SHIFT",
+		"BACK", "OEM_PLUS", "OEM_PERIOD", "OEM_MINUS", "OEM_COMMA", "OEM_1", "OEM_2", "OEM_3",
+		"OEM_7", "OEM_5", "OEM_4", "OEM_6",
+	};
+
+
+};
+
+
+struct Input
+{
+
+	Button keyBoard[Button::BUTTONS_COUNT];
+
+	int cursorX = 0;
+	int cursorY = 0;
+
+	Button lMouseButton = {};
+	Button rMouseButton = {};
+
+	char typedInput[20] = {};
+
+	bool focused = false;
+};
+
+
+void processInputAfter(Input &input)
+{
+	for (int i = 0; i < Button::BUTTONS_COUNT; i++)
+	{
+		input.keyBoard[i].pressed = 0;
+		input.keyBoard[i].released = 0;
+		input.keyBoard[i].altWasDown = 0;
+	}
+
+	input.lMouseButton.pressed = 0;
+	input.lMouseButton.released = 0;
+	input.lMouseButton.altWasDown = 0;
+
+	input.rMouseButton.pressed = 0;
+	input.rMouseButton.released = 0;
+	input.rMouseButton.altWasDown = 0;
+
+	ZeroMemory(input.typedInput, sizeof(input.typedInput));
+}
+
+void resetInput(Input &input)
+{
+	input.lMouseButton = {};
+	input.rMouseButton = {};
+
+	ZeroMemory(input.keyBoard, sizeof(input.keyBoard));
+	ZeroMemory(input.typedInput, sizeof(input.typedInput));
+}
+
+//newState == 1 means pressed else released
+void processEventButton(Button &b, bool newState)
+{
+	if (newState)
+	{
+		if (!b.held)
+		{
+			b.pressed = true;
+			b.held = true;
+			b.released = false;
+		}
+	}
+	else
+	{
+		b.pressed = false;
+		b.held = false;
+		b.released = true;
+	}
+}
+
+
+
+
+
+
+
+
+struct MinMax{
+    double min_x;
+    double max_x;
+    double min_y;
+    double max_y;
+};
+
+struct Vec2 {
+    int A;
+    int B;
+};
+
+struct Vec3 {
+    double x, y, z;
+};
+
+bool operator==(const Vec3& a, const Vec3& b) {
+    return ((a.x == b.x) && (a.y == b.y) && (a.z==b.z));
+};
+Vec3 operator-(const Vec3& a, const Vec3& b) {
+    return {(a.x-b.x),(a.y-b.y),(a.z-b.z)};
+};
+Vec3 operator+(const Vec3& a, const Vec3& b) {
+    return {(a.x+b.x),(a.y+b.y),(a.z+b.z)};
+};
+Vec3 operator*(const Vec3& v, double s) {
+    return {v.x * s, v.y * s, v.z * s};
+}
+double dot(const Vec3& a, const Vec3& b) {
+    return a.x*b.x + a.y*b.y + a.z*b.z;
+}
+Vec3 cross(const Vec3& a, const Vec3& b) {
+    return {
+        a.y*b.z - a.z*b.y,
+        a.z*b.x - a.x*b.z,
+        a.x*b.y - a.y*b.x
+    };
+}
+Vec3 normalize(Vec3 v) {
+    double len = std::sqrt(dot(v, v));
+    return {v.x / len, v.y / len, v.z / len};
+}
+Vec3 rotateAroundAxis(const Vec3& point, const Vec3& center, Vec3 axis, double angleDegrees) {
+    axis = normalize(axis);
+
+    double theta = angleDegrees * PI / 180.0;
+
+    Vec3 diff = point - center;
+
+    double c = std::cos(theta);
+    double s = std::sin(theta);
+
+    Vec3 rotated = (diff * c) + (cross(axis, diff) * s) + (axis * (dot(axis, diff) * (1.0 - c)));
+
+    return center + rotated;
+}
+
+
+
+
+void get_lines(std::vector<int> &x_positions1, std::vector<int> &x_positions2, std::vector<int> &y_positions, 
+    double &dm1, double &dm2, double &dm3, 
+    int &starting_y, int &starting_x, 
+    int &intermediate_y, int &intermediate_x,
+    int &ending_y, int &ending_x,
+    bool &cross){
+    
+    x_positions1.reserve(std::abs(ending_y-starting_y)+1);
+    x_positions2.reserve(std::abs(ending_y-starting_y)+1);
+    y_positions.reserve(std::abs(ending_y-starting_y)+1);
+    
+    double x_pos1 = starting_x;
+    double x_pos2 = starting_x;
+    for (int idy = starting_y; idy<intermediate_y; idy++){
+        y_positions.emplace_back(idy);
+        x_positions1.emplace_back((int)x_pos1);
+        x_positions2.emplace_back((int)x_pos2);
+        x_pos1+=dm1;
+        x_pos2+=dm2;
+    }
+    x_pos2 = intermediate_x;
+    for (int idy = intermediate_y; idy<ending_y; idy++){ //<ending fill convention exclude bottom
+        y_positions.emplace_back(idy);
+        x_positions1.emplace_back((int)x_pos1);
+        x_positions2.emplace_back((int)x_pos2);
+        x_pos1+=dm1;
+        x_pos2+=dm3;
+    }
+    
+    if (cross){
+        std::swap(x_positions1,x_positions2);
+    }
+}
+
+
+
+
+
+double max_depth = 1000;
+double inv_max_depth = 1.0 / max_depth;
+
+struct transparency_pixel{
+    double accum_r = 0;
+    double accum_g = 0;
+    double accum_b = 0;
+    double accum_w = 0;
+    
+    void calc_linear_streaming(double r, double g, double b, double a, double d){
+
+        double w = a * std::max(0.0, 1.0 - d * inv_max_depth);
+        accum_r = accum_r + r * w;
+        accum_g = accum_g + g * w;
+        accum_b = accum_b + b * w;
+        accum_w = accum_w + w;
+    };
+    
+    std::tuple<double,double,double> get_rgb(){
+        if (accum_w == 0){
+            return std::tuple(0, 0, 0);
+        }
+        double inv = 1.0 / accum_w;
+        return std::tuple(std::round(accum_r*inv), std::round(accum_g*inv), std::round(accum_b*inv));
+    };
+};
+
+
+struct WindowBuffer{
+	uint32_t *colour_buffer = 0;
+    double* z_buffer = nullptr;
+    transparency_pixel *transparency_buffer = 0;
+    
+    
+	int w = 0;
+	int h = 0;
+    int h2 = 0;
+    
+    void setH(int h_inp){
+        h = h_inp;
+        h2 = h-1;
+    }
+    
+    void setW(int w_inp){
+        w = w_inp;
+    }
+    
+    inline bool depthPass(int idx, double z_distance){
+        return (z_distance >= z_buffer[idx]);
+    }
+    
+    void initialise_transparency() { //run every frame
+
+        for (int pixel_loc = 0; pixel_loc < (w * h); pixel_loc++) {
+
+            uint32_t packed = colour_buffer[pixel_loc];
+
+            transparency_pixel& temp = transparency_buffer[pixel_loc];
+
+            temp.accum_r = static_cast<double>((packed >> 16) & 0xFF);
+            temp.accum_g = static_cast<double>((packed >> 8)  & 0xFF);
+            temp.accum_b = static_cast<double>( packed        & 0xFF);
+            temp.accum_w = 1;
+        }
+    }
+    
+    void render_transparency_buffer() { //run every frame after opaque shapes are rasterised
+
+        for (int pixel_loc = 0; pixel_loc < (w * h); pixel_loc++) {
+            
+            transparency_pixel& temp = transparency_buffer[pixel_loc];
+            
+            double dr,dg,db;
+            std::tie(dr,dg,db) = temp.get_rgb();
+            
+            int r = std::min(255.0,dr);
+            int g = std::min(255.0,dg);
+            int b = std::min(255.0,db);
+            
+            uint32_t packed = (0u << 24) | (r  << 16) | (g  << 8)  | (b);
+            
+            colour_buffer[pixel_loc] = packed;
+        }
+    }
+
+    void drawAtSafe(double x, double y, double z_distance, int r, int g, int b){
+        if (x >= w || y >= h || x < 0 || y < 0){
+            return;
+        }
+        
+        int z_buff_loc = x + (h2-y) * w;
+        
+        if (!depthPass(z_buff_loc,z_distance)){
+            return;
+        }
+        uint32_t packed = (0u << 24) | (r  << 16) | (g  << 8)  | (b);
+        colour_buffer[z_buff_loc] = packed;
+        z_buffer[z_buff_loc] = z_distance;
+        
+    }
+    
+    void drawUI(double x, double y, int r, int g, int b){
+        if (x >= w || y >= h || x < 0 || y < 0){
+            return;
+        }
+        int y2 = h2-int(y);
+        int x2 = int(x);
+        int loc = x2 + y2 * w;
+        uint32_t packed = (0u << 24) | (r  << 16) | (g  << 8)  | (b);
+        colour_buffer[loc] = packed;
+    }
+    
+    void batchDrawAtSafe(double x, double y, double z_distance,int r, int g, int b, double size_width, double size_height){
+        if (size_width<=0 || size_height<=0){
+            return;
+        }
+        
+        if (x >= w || y >= h || (x+size_width) < 0 || (y+size_height) < 0){
+            return;
+        }
+
+        int min_x = (int)std::max(0.0, x);
+        int max_x = (int)std::min((double)(w - 1), x + size_width);
+        if (min_x > max_x){
+            return;
+        }
+
+        int min_y = (int)std::max(0.0, y);
+        int max_y = (int)std::min((double)(h - 1), y + size_height);
+        if (min_y > max_y){
+            return;
+        }
+
+        uint32_t packed =
+            (uint32_t(b)) |
+            (uint32_t(g) << 8) |
+            (uint32_t(r) << 16);
+        
+        for (int row_start = (h2 - max_y) * w; row_start <= (h2 - min_y) * w; row_start += w)
+        {
+            //int y2 = h2 - yy;
+            //int row_start = y2 * w;
+
+            int span_start = -1;
+            int RS_SP;
+
+            for (int xx = min_x; xx <= max_x; ++xx)
+            {
+                int idx = row_start + xx;
+                
+                if (depthPass(idx, z_distance))
+                {
+                    if (span_start == -1){
+                        span_start = xx;
+                    }
+                }
+                else
+                {
+                    if (span_start != -1){
+                        int span_end = xx - 1;
+                        int count = span_end - span_start + 1;
+                        RS_SP = row_start + span_start;
+                        uint32_t* ptr = colour_buffer + RS_SP;
+                        double* ptr2 = z_buffer + RS_SP;
+                        std::fill(ptr, ptr + count, packed);
+                        std::fill(ptr2, ptr2 + count, z_distance);
+
+                        span_start = -1;
+                    }
+                }
+            }
+            
+            if (span_start != -1)
+            {
+                RS_SP = row_start + span_start;
+                int count = max_x - span_start + 1;
+                uint32_t* ptr = colour_buffer + RS_SP;
+                double* ptr2 = z_buffer + RS_SP;
+                std::fill(ptr, ptr + count, packed);
+                std::fill(ptr2, ptr2 + count, z_distance);
+            }
+        }
+    }
+
+    void batchDrawAtPos(
+        double x, double y, double z_distance,int r, int g, int b, double transparency, double size_width, double size_height,
+        MinMax minmax
+        ){
+        
+        uint32_t packed =
+            (uint32_t(b)) |
+            (uint32_t(g) << 8) |
+            (uint32_t(r) << 16);
+        
+        for (int row_start = (h2 - minmax.max_y) * w; row_start <= (h2 - minmax.min_y) * w; row_start += w)
+        {
+            //int y2 = h2 - yy;
+            //int row_start = y2 * w;
+
+            int span_start = -1;
+            int RS_SP;
+            int idx = row_start + minmax.min_x; 
+            for (int xx = minmax.min_x; xx <= minmax.max_x; ++xx, ++idx)
+            {
+                
+                if (depthPass(idx, z_distance))
+                {
+                    if (span_start == -1){
+                        span_start = xx;
+                    }
+                }
+                else
+                {
+                    if (span_start != -1){
+                        //int span_end = xx - 1;
+                        int count = xx - span_start; //+1;
+                        RS_SP = row_start + span_start;
+                        uint32_t* ptr = colour_buffer + RS_SP;
+                        double* ptr2 = z_buffer + RS_SP;
+                        std::fill(ptr, ptr + count, packed);
+                        std::fill(ptr2, ptr2 + count, z_distance);
+
+                        span_start = -1;
+                    }
+                }
+            }
+            
+            if (span_start != -1)
+            {
+                RS_SP = row_start + span_start;
+                int count = minmax.max_x - span_start + 1;
+                uint32_t* ptr = colour_buffer + RS_SP;
+                double* ptr2 = z_buffer + RS_SP;
+                std::fill(ptr, ptr + count, packed);
+                std::fill(ptr2, ptr2 + count, z_distance);
+            }
+        }
+    }
+    
+    void batchDrawAtPos_transparent(
+        double x, double y, double z_distance,int r, int g, int b, double transparency,  double size_width, double size_height,
+        MinMax minmax
+        ){
+        
+        for (int row_start = (h2 - minmax.max_y) * w; row_start <= (h2 - minmax.min_y) * w; row_start += w)
+        {
+            //int y2 = h2 - yy;
+            //int row_start = y2 * w;
+
+            int span_start = -1;
+            int RS_SP;
+            int idx = row_start + minmax.min_x; 
+            for (int xx = minmax.min_x; xx <= minmax.max_x; ++xx, ++idx)
+            {
+                
+                if (depthPass(idx, z_distance))
+                {
+                    if (span_start == -1){
+                        span_start = xx;
+                    }
+                }
+                else
+                {
+                    if (span_start != -1){
+                        //int span_end = xx - 1;
+                        int count = xx - span_start; //+1;
+                        RS_SP = row_start + span_start;
+                        for (int RS = RS_SP;RS<(RS_SP+count);RS++){
+                            transparency_buffer[RS].calc_linear_streaming(r,g,b,transparency,z_distance);
+                        }
+
+                        span_start = -1;
+                    }
+                }
+            }
+            
+            if (span_start != -1)
+            {
+                RS_SP = row_start + span_start;
+                int count = minmax.max_x - span_start + 1;
+                for (int RS = RS_SP;RS<(RS_SP+count);RS++){
+                    transparency_buffer[RS].calc_linear_streaming(r,g,b,transparency,z_distance);
+                }
+            }
+        }
+    }
+    
+    
+    void quickDraw(
+        double x, double y, double z_distance,int r, int g, int b, double transparency, double size_width, double size_height,
+        MinMax minmax
+        ){ //for drawing 1*1 or 2*2 pixels
+        
+        uint32_t packed =
+            (uint32_t(b)) |
+            (uint32_t(g) << 8) |
+            (uint32_t(r) << 16);
+        
+        int idp1 = (h2 - minmax.min_y) * w + minmax.min_x;
+        
+        
+        if (depthPass(idp1, z_distance)){
+            z_buffer[idp1] = z_distance;
+            colour_buffer[idp1] = packed;
+        }
+        
+        if (size_height<=1){return;}
+        
+        int imaxy = (minmax.max_y>minmax.min_y)*w;
+        int imaxx = (minmax.max_x>minmax.min_x);
+        int idp2 = idp1 + imaxx;
+        int idp3 = idp1 - imaxy;
+        int idp4 = idp3 + imaxx;
+        
+        if (imaxx && depthPass(idp2, z_distance)){
+            z_buffer[idp2] = z_distance;
+            colour_buffer[idp2] = packed;
+        }
+        if (imaxy && depthPass(idp3, z_distance)){
+            z_buffer[idp3] = z_distance;
+            colour_buffer[idp3] = packed;
+        }
+        if (imaxx && depthPass(idp4, z_distance)){
+            z_buffer[idp4] = z_distance;
+            colour_buffer[idp4] = packed;
+        }
+        
+        
+    }
+    
+    void quickDraw_transparent(
+        double x, double y, double z_distance,int r, int g, int b, double transparency, double size_width, double size_height,
+        MinMax minmax
+        ){ //for drawing 1*1 or 2*2 pixels transparent
+        
+        int idp1 = (h2 - minmax.min_y) * w + minmax.min_x;
+        
+        
+        if (depthPass(idp1, z_distance)){
+            transparency_buffer[idp1].calc_linear_streaming(r,g,b,transparency,z_distance);
+        }
+        
+        if (size_height<=1){return;}
+        
+        int imaxy = (minmax.max_y>minmax.min_y)*w;
+        int imaxx = (minmax.max_x>minmax.min_x);
+        int idp2 = idp1 + imaxx;
+        int idp3 = idp1 - imaxy;
+        int idp4 = idp3 + imaxx;
+        
+        if (imaxx && depthPass(idp2, z_distance)){
+            transparency_buffer[idp2].calc_linear_streaming(r,g,b,transparency,z_distance);
+        }
+        if (imaxy && depthPass(idp3, z_distance)){
+            transparency_buffer[idp3].calc_linear_streaming(r,g,b,transparency,z_distance);
+        }
+        if (imaxx && depthPass(idp4, z_distance)){
+            transparency_buffer[idp4].calc_linear_streaming(r,g,b,transparency,z_distance);
+        }
+    }
+    
+    void drawLineAtSafe(std::vector<int> xs, std::vector<int> ys, std::vector<double> zs, std::vector<uint32_t> colours){
+        
+        /*
+        std::cout<<"\nx : ";
+        for(int xp : xs){
+            std::cout<<xp<<" ";
+        }
+        std::cout<<"\ny:  ";
+        for(int yp : ys){
+            std::cout<<yp<<" ";
+        }*/
+        
+        
+        /*std::cout<<"\n ";
+        for(double zp : zs){
+            std::cout<<zp<<" ";
+        }
+        std::cout<<"\n ";
+        for(uint32_t col : colours){
+            std::cout<<col<<" ";
+        }
+        std::cout<<"\n ";
+        */
+        //std::cout<<"\n++";
+        
+        int count = int(xs.size());
+        if (count == 0) return;
+        
+        for (int id = 0; id <= count-1; id++) {
+            
+            if(xs[id] < 0 || xs[id] >= WIDTH || ys[id] < 0 || ys[id] >= HEIGHT){
+                continue;} // skip invalid points
+
+            int idp = xs[id] + (h2 - ys[id]) * w;
+            if (depthPass(idp, zs[id])) {
+                z_buffer[idp] = zs[id];
+                colour_buffer[idp] = colours[id];
+            }
+        }
+    }
+    
+    void drawLineQuick(std::vector<int> xs, std::vector<int> ys, std::vector<double> zs, std::vector<uint32_t> colours){
+        std::vector<Vec2> col_pxs;
+        col_pxs.reserve(zs.size());
+        for (int id = 0; id<int(xs.size());id++){            
+            int idp = xs[id] + (h2-ys[id])*w;
+            double& zb = z_buffer[idp];
+            if (zs[id]>zb){
+                zb = zs[id];
+                col_pxs.push_back({idp,id});
+            }
+        }
+        
+        for (Vec2 & c: col_pxs){
+            colour_buffer[c.A] = colours[c.B];
+        }
+    }
+    
+    
+    //transparency_buffer[idx].calc_linear_streaming(red,green,blue,transparency,z);
+    
+    void drawTriangle(
+        double &dm1, double &dm2, double &dm3, 
+        int &starting_y, int &starting_x, 
+        int &intermediate_y, int &intermediate_x,
+        int &ending_y, int &ending_x,
+        bool &cross,
+        Vec3 A, uint32_t col1, double transparencyA,
+        Vec3 B, uint32_t col2, double transparencyB,
+        Vec3 C, uint32_t col3, double transparencyC)
+    {
+        std::vector<int> xs1;
+        std::vector<int> xs2;
+        std::vector<int> ys;
+        get_lines(xs1,xs2,ys, dm1, dm2, dm3, starting_y, starting_x, intermediate_y, intermediate_x, ending_y, ending_x, cross);
+        
+        double bycy = (B.y-C.y);
+        double aycy = (A.y-C.y);
+        double axcx = (A.x-C.x);
+        double bxcx = (B.x-C.x);
+        double cyay = -aycy;
+        double cxbx = -bxcx;
+        
+        
+        double det = (axcx*bycy-bxcx*aycy);
+        
+        int r1 = (col1 >> 16) & 0xff; // red
+        int g1 = (col1 >> 8) & 0xff; // green
+        int b1 = col1  & 0xff; // blue
+        
+        int r2 = (col2 >> 16) & 0xff;
+        int g2 = (col2 >> 8) & 0xff;
+        int b2 = col2  & 0xff;
+        
+        int r3 = (col3 >> 16) & 0xff;
+        int g3 = (col3 >> 8) & 0xff;
+        int b3 = col3  & 0xff;
+        
+        double part1 = 0;
+        if (det!=0){part1 = bycy/det;}
+        double part1B = bycy;
+        int part2 = cxbx;
+        
+        double part3 = 0;
+        if (det!=0){part3 = cyay/det;}
+        double part3B = cyay;
+        int part4 = axcx;
+        
+        double red_xchange = part1*(r1 - r3) + part3*(r2 - r3);
+        double blue_xchange = part1*(b1 - b3) + part3*(b2 - b3);
+        double green_xchange = part1*(g1 - g3) + part3*(g2 - g3);
+        double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
+        
+        for (int id = 0; id < (int)ys.size(); id++)
+        {
+            int y = ys[id];
+            int screenY = h2 - y;
+            if ((screenY<0)||(screenY>=WIDTH)){
+                continue;
+            }
+            int ypos = screenY * w;
+
+            int xStart = xs1[id];
+            int xEnd   = xs2[id];
+            
+            
+            int part2B = part2*(y-C.y);
+            int part4B = part4*(y-C.y);
+            int xpartB = (xStart-C.x);
+            
+            double part1dir = (part1B*xpartB+part2B)/det;
+            double part3dir = (part3B*xpartB+part4B)/det;
+            double u3partdir = (1-part1dir-part3dir);
+            
+            double redstart = part1dir*r1 + part3dir*r2 + u3partdir*r3;
+            int red = redstart;
+            
+            double bluestart = part1dir*b1 + part3dir*b2 + u3partdir*b3;
+            int blue = bluestart;
+            
+            double greenstart = part1dir*g1 + part3dir*g2 + u3partdir*g3;
+            int green = greenstart;
+            
+            double zstart = part1dir*A.z + part3dir*B.z + u3partdir*C.z;
+            double z = zstart;
+            int idx;
+            for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
+            {
+                
+                redstart+=red_xchange;
+                bluestart+=blue_xchange;
+                greenstart+=green_xchange;
+                zstart+=z_xchange;
+                if (x<0){
+                    continue;
+                }
+                if (x>=WIDTH){
+                    break;
+                };
+                red = redstart;
+                blue = bluestart;
+                green = greenstart;
+                z = zstart;
+                idx = ypos + x;
+                if (depthPass(idx, z))
+                {
+                    z_buffer[idx] = z;
+                    colour_buffer[idx] = 
+                        (uint32_t(blue)) |
+                        (uint32_t(green) << 8) |
+                        (uint32_t(red) << 16);
+                }
+            }
+        }
+    }
+    
+    
+    void drawTriangle_transparent(
+        double &dm1, double &dm2, double &dm3, 
+        int &starting_y, int &starting_x, 
+        int &intermediate_y, int &intermediate_x,
+        int &ending_y, int &ending_x,
+        bool &cross,
+        Vec3 A, uint32_t col1, double transparencyA,
+        Vec3 B, uint32_t col2, double transparencyB,
+        Vec3 C, uint32_t col3, double transparencyC)
+    {
+        std::vector<int> xs1;
+        std::vector<int> xs2;
+        std::vector<int> ys;
+        get_lines(xs1,xs2,ys, dm1, dm2, dm3, starting_y, starting_x, intermediate_y, intermediate_x, ending_y, ending_x, cross);
+        
+        double bycy = (B.y-C.y);
+        double aycy = (A.y-C.y);
+        double axcx = (A.x-C.x);
+        double bxcx = (B.x-C.x);
+        double cyay = -aycy;
+        double cxbx = -bxcx;
+        
+        
+        double det = (axcx*bycy-bxcx*aycy);
+        
+        int r1 = (col1 >> 16) & 0xff; // red
+        int g1 = (col1 >> 8) & 0xff; // green
+        int b1 = col1  & 0xff; // blue
+        double a1 = transparencyA;
+        
+        int r2 = (col2 >> 16) & 0xff;
+        int g2 = (col2 >> 8) & 0xff;
+        int b2 = col2  & 0xff;
+        double a2 = transparencyB;
+        
+        int r3 = (col3 >> 16) & 0xff;
+        int g3 = (col3 >> 8) & 0xff;
+        int b3 = col3  & 0xff;
+        double a3 = transparencyC;
+        
+        double part1 = 0;
+        if (det!=0){part1 = bycy/det;}
+        double part1B = bycy;
+        int part2 = cxbx;
+        
+        double part3 = 0;
+        if (det!=0){part3 = cyay/det;}
+        double part3B = cyay;
+        int part4 = axcx;
+        
+        double red_xchange = part1*(r1 - r3) + part3*(r2 - r3);
+        double blue_xchange = part1*(b1 - b3) + part3*(b2 - b3);
+        double green_xchange = part1*(g1 - g3) + part3*(g2 - g3);
+        double trans_xchange = part1*(a1 - a3) + part3*(a2 - a3);
+        double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
+        
+        for (int id = 0; id < (int)ys.size(); id++)
+        {
+            int y = ys[id];
+            int screenY = h2 - y;
+            if ((screenY<0)||(screenY>=WIDTH)){
+                continue;
+            }
+            int ypos = screenY * w;
+
+            int xStart = xs1[id];
+            int xEnd   = xs2[id];
+            
+            
+            int part2B = part2*(y-C.y);
+            int part4B = part4*(y-C.y);
+            int xpartB = (xStart-C.x);
+            
+            double part1dir = (part1B*xpartB+part2B)/det;
+            double part3dir = (part3B*xpartB+part4B)/det;
+            double u3partdir = (1-part1dir-part3dir);
+            
+            double redstart = part1dir*r1 + part3dir*r2 + u3partdir*r3;
+            int red = redstart;
+            
+            double bluestart = part1dir*b1 + part3dir*b2 + u3partdir*b3;
+            int blue = bluestart;
+            
+            double greenstart = part1dir*g1 + part3dir*g2 + u3partdir*g3;
+            int green = greenstart;
+            
+            double transstart = part1dir*a1 + part3dir*a2 + u3partdir*a3;
+            double trans = transstart;
+            
+            double zstart = part1dir*A.z + part3dir*B.z + u3partdir*C.z;
+            double z = zstart;
+            int idx;
+            for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
+            {
+                
+                redstart+=red_xchange;
+                bluestart+=blue_xchange;
+                greenstart+=green_xchange;
+                transstart+=trans_xchange;
+                zstart+=z_xchange;
+                if (x<0){
+                    continue;
+                }
+                if (x>=WIDTH){
+                    break;
+                };
+                red = redstart;
+                blue = bluestart;
+                green = greenstart;
+                trans = transstart;
+                z = zstart;
+                idx = ypos + x;
+                if (depthPass(idx, z))
+                {
+                    transparency_buffer[idx].calc_linear_streaming(red,green,blue,trans,z);
+                }
+            }
+        }
+    }
+    
+    
+    void drawTriangle_unfilled(
+        double &dm1, double &dm2, double &dm3, 
+        int &starting_y, int &starting_x, 
+        int &intermediate_y, int &intermediate_x,
+        int &ending_y, int &ending_x,
+        bool &cross,
+        Vec3 A, uint32_t col1, double transparencyA,
+        Vec3 B, uint32_t col2, double transparencyB,
+        Vec3 C, uint32_t col3, double transparencyC)
+    {
+        std::vector<int> xs1;
+        std::vector<int> xs2;
+        std::vector<int> ys;
+        get_lines(xs1,xs2,ys, dm1, dm2, dm3, starting_y, starting_x, intermediate_y, intermediate_x, ending_y, ending_x, cross);
+        
+        double bycy = (B.y-C.y);
+        double aycy = (A.y-C.y);
+        double axcx = (A.x-C.x);
+        double bxcx = (B.x-C.x);
+        double cyay = -aycy;
+        double cxbx = -bxcx;
+        
+        
+        int det = (axcx*bycy-bxcx*aycy);
+        
+        int r1 = (col1 >> 16) & 0xff; // red
+        int g1 = (col1 >> 8) & 0xff; // green
+        int b1 = col1  & 0xff; // blue
+        
+        int r2 = (col2 >> 16) & 0xff;
+        int g2 = (col2 >> 8) & 0xff;
+        int b2 = col2  & 0xff;
+        
+        int r3 = (col3 >> 16) & 0xff;
+        int g3 = (col3 >> 8) & 0xff;
+        int b3 = col3  & 0xff;
+        
+        double part1 = 0;
+        if (det!=0){part1 = bycy/det;}
+        double part1B = bycy;
+        int part2 = cxbx;
+        
+        double part3 = 0;
+        if (det!=0){part3 = cyay/det;}
+        double part3B = cyay;
+        int part4 = axcx;
+        
+        double red_xchange = part1*(r1 - r3) + part3*(r2 - r3);
+        double blue_xchange = part1*(b1 - b3) + part3*(b2 - b3);
+        double green_xchange = part1*(g1 - g3) + part3*(g2 - g3);
+        double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
+        
+        for (int id = 0; id < (int)ys.size(); id++)
+        {
+            int y = ys[id];
+            int screenY = h2 - y;
+            if ((screenY<0)||(screenY>=WIDTH)){
+                continue;
+            }
+            int ypos = screenY * w;
+
+            int xStart = xs1[id];
+            int xEnd   = xs2[id];
+            
+            
+            int part2B = part2*(y-C.y);
+            int part4B = part4*(y-C.y);
+            int xpartB = (xStart-C.x);
+            
+            double part1dir = (part1B*xpartB+part2B)/det;
+            double part3dir = (part3B*xpartB+part4B)/det;
+            double u3partdir = (1-part1dir-part3dir);
+            
+            double redstart = part1dir*r1 + part3dir*r2 + u3partdir*r3;
+            int red = redstart;
+            
+            double bluestart = part1dir*b1 + part3dir*b2 + u3partdir*b3;
+            int blue = bluestart;
+            
+            double greenstart = part1dir*g1 + part3dir*g2 + u3partdir*g3;
+            int green = greenstart;
+            
+            double zstart = part1dir*A.z + part3dir*B.z + u3partdir*C.z;
+            double z = zstart;
+            int idx;
+            for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
+            {                
+                redstart+=red_xchange;
+                bluestart+=blue_xchange;
+                greenstart+=green_xchange;
+                zstart+=z_xchange;
+                if (x<0){
+                    continue;
+                }
+                if (x>=WIDTH){
+                    break;
+                };
+                red = redstart;
+                blue = bluestart;
+                green = greenstart;
+                z = zstart;
+                idx = ypos + x;
+                if (depthPass(idx, z))
+                {
+                    if (x==xStart || x==(xEnd-1)){
+                        z_buffer[idx] = z;
+                        colour_buffer[idx] = 
+                            (uint32_t(blue)) |
+                            (uint32_t(green) << 8) |
+                            (uint32_t(red) << 16);
+                    }
+                }
+            }
+        }
+    }
+    
+    void clear(int r = 0, int g = 0, int b = 0){
+        
+        int pixelCount = h * w;
+
+        uint32_t color =
+            (uint32_t(b)) |
+            (uint32_t(g) << 8) |
+            (uint32_t(r) << 16) |
+            (0u << 24);
+        
+        std::fill(colour_buffer, colour_buffer + pixelCount, color);
+        std::fill(z_buffer, z_buffer + pixelCount, 0);
+	}
+};
+WindowBuffer WINDOWBUFFER;
+static BITMAPINFO bitmapInfo;
+
+struct WindowData{
+    bool running = true;
+    Input input;
+};
+WindowData WINDOWDATA;
+
+
+
+inline Vec3 lerp_vec(const Vec3& a, const Vec3& b, double t){
+    return {
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t,
+        a.z + (b.z - a.z) * t
+    };
+}
+
+inline int lerp_val(const int& a, const int& b, double t){
+    return a + (b - a) * t;
+}
+
+
+
+struct Mat3 {
+    double m[9]; // single vector matrix of 3*3
+};
+
+struct Quaternion {
+    double w, x, y, z;
+
+    static Quaternion identity() {
+        return {1, 0, 0, 0};
+    }
+
+    Quaternion normalized() const {
+        double mag = sqrt(w*w + x*x + y*y + z*z);
+        return {w/mag, x/mag, y/mag, z/mag};
+    }
+};
+
+Quaternion operator*(const Quaternion& a, const Quaternion& b) {
+    return {
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w
+    };
+}
+
+Quaternion fromAxisAngle(Vec3 axis, double angle) {
+    double half = angle * 0.5;
+    double s = sin(half);
+    
+    Quaternion Q1 = {cos(half),axis.x * s,axis.y * s,axis.z * s};
+    Q1 = Q1.normalized();
+    
+    return Q1;
+}
+
+Quaternion inverse(const Quaternion& q) {
+    return {q.w, -q.x, -q.y, -q.z};
+}
+
+Vec3 rotateVec(const Quaternion& q, const Vec3& v) {
+    Quaternion p = {0, v.x, v.y, v.z};
+    Quaternion qInv = {q.w, -q.x, -q.y, -q.z};
+
+    Quaternion r = q * p * qInv;
+    return {r.x, r.y, r.z};
+}
+double Vec3distance_circle(const Vec3 &a, const Vec3 &b) {
+    return std::sqrt((a.x - b.x)*(a.x - b.x) + (a.y - b.y)*(a.y - b.y));
+}
+
+
+
+Mat3 buildViewRotationMatrix(const Quaternion& q) {
+    // Inverse quaternion (camera uses inverse rotation)
+    double w =  q.w;
+    double x = -q.x;
+    double y = -q.y;
+    double z = -q.z;
+
+    Mat3 R;
+
+    R.m[0] = 1 - 2*y*y - 2*z*z;
+    R.m[1] = 2*x*y - 2*z*w;
+    R.m[2] = 2*x*z + 2*y*w;
+
+    R.m[3] = 2*x*y + 2*z*w;
+    R.m[4] = 1 - 2*x*x - 2*z*z;
+    R.m[5] = 2*y*z - 2*x*w;
+
+    R.m[6] = 2*x*z - 2*y*w;
+    R.m[7] = 2*y*z + 2*x*w;
+    R.m[8] = 1 - 2*x*x - 2*y*y;
+
+    return R;
+}
+
+
+
+
+
+
+
+
+struct Camera3D{
+    Vec3 position {0, 0, 0};
+    Quaternion orientation = Quaternion::identity();
+    
+    Mat3 viewRot;
+    
+    double fov = 1;
+    double f = 1.0 / tan(fov * 0.5);
+    int lens = 1; //0 = orthographic, 1 = normal3D
+    double nearPlane = 0.005;
+    
+    double moveSpeed = 0.01;
+    double rotateSpeed = 0.03;
+    
+    void move(const Vec3& localDir, double step) {
+        Vec3 worldDir = rotateVec(orientation, localDir);
+        position.x += worldDir.x * step;
+        position.y += worldDir.y * step;
+        position.z += worldDir.z * step;
+    }
+    
+    void forward(double step)  { move({0, 0, 1}, step); }
+    void backward(double step) { move({0, 0,-1}, step); }
+    void left(double step)     { move({-1,0, 0}, step); }
+    void right(double step)    { move({1, 0, 0}, step); }
+    void up(double step)       { move({0, 1, 0}, step); }
+    void down(double step)     { move({0,-1, 0}, step); }
+    
+    void pitch(double angle) {
+        Quaternion q = fromAxisAngle({1,0,0}, -angle); //negative due to screen flip
+        orientation = (orientation * q).normalized();
+    }
+
+    void yaw(double angle) {
+        Quaternion q = fromAxisAngle({0,1,0}, angle);
+        orientation = (orientation * q).normalized();
+    }
+
+    void roll(double angle) {
+        Quaternion q = fromAxisAngle({0,0,1}, angle);
+        orientation = (orientation * q).normalized();
+    }
+    
+    void rotate(int direction, double angle){
+        if (direction == 0){ //pitch up
+            pitch(angle);
+        }
+        if (direction == 1){ //pitch down
+            pitch(-angle);
+        }
+        if (direction == 2){ //yaw left
+            yaw(-angle);
+        }
+        if (direction == 3){ //yaw right
+            yaw(angle);
+        }
+        if (direction == 4){ //roll left
+            roll(-angle);
+        }
+        if (direction == 5){ //roll right
+            roll(angle);
+        }
+    }
+    
+    Vec3 worldToCamera(const Vec3& p) const {
+        // translate into camera origin
+        Vec3 rel {
+            p.x - position.x,
+            p.y - position.y,
+            p.z - position.z
+        };
+
+        // inverse camera rotation
+        Quaternion qInv {
+            orientation.w,
+            -orientation.x,
+            -orientation.y,
+            -orientation.z
+        };
+
+        return rotateVec(qInv, rel);
+    }
+    
+    
+};
+Camera3D CAMERA3D;
+
+
+Vec3 worldToCameraMatrix(
+    const Vec3& worldPoint,
+    const Vec3& cameraPosition,
+    const Mat3& viewRot)
+{
+    
+    //Vec3 rel = worldPoint - cameraPosition; potential SIMD
+    //Vec3 cam = viewRot * rel;
+    
+    Vec3 rel {
+        worldPoint.x - cameraPosition.x,
+        worldPoint.y - cameraPosition.y,
+        worldPoint.z - cameraPosition.z
+    };
+    
+    Vec3 cam;
+
+    cam.x = rel.x * viewRot.m[0] +
+            rel.y * viewRot.m[1] +
+            rel.z * viewRot.m[2];
+
+    cam.y = rel.x * viewRot.m[3] +
+            rel.y * viewRot.m[4] +
+            rel.z * viewRot.m[5];
+
+    cam.z = rel.x * viewRot.m[6] +
+            rel.y * viewRot.m[7] +
+            rel.z * viewRot.m[8];
+
+    return cam;
+}
+
+
+struct Point3D{
+    uint32_t ID;
+    double x = 0; //-1,-1 = top left of screen
+    double y = 0;
+    double z = 1;  
+    
+    double size = 0.05;
+    
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    double a = 1;
+    
+    Vec3 cam;
+    int screenX_centre;
+    int screenY_centre;
+    double z_depth;
+    double sizePixels;
+    
+    MinMax minmax;
+    
+    bool visible;
+    uint32_t col;
+    
+    bool no_resize = false;
+    
+    void load_render(bool fixed=false){
+        double psize;
+        if (fixed){
+            psize = 0.02;
+        }else{
+            psize = size;
+        }
+        cam = worldToCameraMatrix(
+            { x, y, z },
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+        
+        if (cam.z>10000 || cam.z<=CAMERA3D.nearPlane){
+            visible = false;
+            return;
+        }
+        
+        double fz = CAMERA3D.f/cam.z;
+        if (CAMERA3D.lens == 0){
+            sizePixels = psize * WIDTH / 20;
+        }else{
+            cam.x = cam.x * fz;
+            cam.y = cam.y * fz;
+            if (no_resize || fixed){
+                sizePixels = psize * WIDTH / 20;
+            }else{
+                sizePixels = psize * WIDTH * (fz / 20);
+            }
+        }
+        
+        sizePixels++;
+        
+        screenX_centre = (cam.x + 1.0) * half_W-sizePixels * 0.5;
+        screenY_centre = (cam.y + 1.0) * half_H-sizePixels * 0.5;
+        z_depth = 1/cam.z;
+        
+        
+        
+        if (screenX_centre >= WINDOWBUFFER.w || screenY_centre >= WINDOWBUFFER.h || (screenX_centre+sizePixels) < 0 || (screenY_centre+sizePixels) < 0){
+            visible = false;
+            return;
+        }
+        
+        minmax.min_x = std::max(0, screenX_centre-(int)sizePixels);
+        minmax.max_x = std::min((WINDOWBUFFER.w - 1), screenX_centre + (int)sizePixels);
+        if (minmax.min_x > minmax.max_x){
+            visible = false;
+            return;
+        }
+
+        minmax.min_y = std::max(0, screenY_centre-(int)sizePixels);
+        minmax.max_y = std::min((WINDOWBUFFER.h - 1), screenY_centre + (int)sizePixels);
+        if (minmax.min_y > minmax.max_y){
+            visible = false;
+            return;
+        }
+        
+        
+        visible = true;
+        
+    }
+    
+    void render(){
+        auto drawFn = (a==1 ? &WindowBuffer::batchDrawAtPos : &WindowBuffer::batchDrawAtPos_transparent);
+        
+        (WINDOWBUFFER.*drawFn)(
+            screenX_centre,
+            screenY_centre,
+            z_depth,
+            r,
+            g,
+            b,
+            a,
+            sizePixels,
+            sizePixels,
+            minmax
+            
+        );
+            
+        /*
+        for (int px = 0; px < sizePixels; px++) {
+            for (int py = 0; py < sizePixels; py++) {
+                WINDOWBUFFER.drawAtSafe(
+                    screenX - half + px,
+                    screenY - half + py,
+                    1/cam.z,
+                    (int)r,
+                    (int)g,
+                    (int)b 
+                );
+            }
+        }
+        */
+    }
+    
+    void quick_render(){
+        
+        auto drawFn = (a==1 ? &WindowBuffer::quickDraw : &WindowBuffer::quickDraw_transparent);
+        (WINDOWBUFFER.*drawFn)(
+            screenX_centre,
+            screenY_centre,
+            z_depth,
+            r,
+            g,
+            b,
+            a,
+            sizePixels,
+            sizePixels,
+            minmax
+        );
+    }
+};
+std::vector<Point3D> points;
+
+
+struct LinePixels{
+    std::vector<int> xs;
+    std::vector<int> ys;
+    std::vector<double> zs;
+    std::vector<uint32_t> colours;
+};
+struct Line3D{
+    Point3D point1;
+    Point3D point2;
+    
+    Point3D clipped_point1;
+    Point3D clipped_point2;
+    
+    int width = 1;
+    
+    LinePixels pixel_locations; //x,y,z
+    int line_length;
+    bool l_to_r;
+    bool visible;
+    bool in_bounds;
+    int skip_size;
+    
+        
+    void merge(LinePixels lp){
+        pixel_locations.xs.insert(pixel_locations.xs.end(), lp.xs.begin(), lp.xs.end());
+        pixel_locations.ys.insert(pixel_locations.ys.end(), lp.ys.begin(), lp.ys.end());
+        pixel_locations.zs.insert(pixel_locations.zs.end(), lp.zs.begin(), lp.zs.end());
+        pixel_locations.colours.insert(pixel_locations.colours.end(), lp.colours.begin(), lp.colours.end());
+    }
+    
+    inline bool clipPlane (const double &p, const double &q, double &t0, double &t1){
+        if (p == 0.0)
+        {
+            if (q < 0.0)
+                return false; // parallel and outside
+            return true;
+        }
+
+        double r = q / p;
+
+        if (p < 0.0)
+        {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+        }
+        else
+        {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+        }
+
+        return true;
+    }
+    
+    bool clipLineToFrustum(
+        Vec3& A,
+        Vec3& B,
+        double nearPlane,
+        double& t0,
+        double& t1)
+    {
+        t0 = 0.0;
+        t1 = 1.0;
+
+        Vec3 d {
+            B.x - A.x,
+            B.y - A.y,
+            B.z - A.z
+        };
+
+        // Near plane: z >= nearPlane  →  nearPlane - z <= 0
+        double f = CAMERA3D.f;
+        double azf = A.z/f;
+        double dzf = d.z/f;
+        if (!clipPlane(-d.z, A.z - nearPlane, t0,t1))
+            return false;
+
+        // Left: x >= -z  →  x + z >= 0
+        if (!clipPlane(-(d.x + dzf), A.x + azf, t0,t1)){
+            return false;}
+
+        // Right: x <= z  →  x - z <= 0
+        if (!clipPlane(d.x - dzf, azf - A.x, t0,t1)){
+            return false;}
+
+        // Bottom: y >= -z  →  y + z >= 0
+        if (!clipPlane(-(d.y + dzf), A.y + azf, t0,t1)){
+            return false;}
+
+        // Top: y <= z  →  y - z <= 0
+        if (!clipPlane(d.y - dzf, azf - A.y, t0,t1)){
+            return false;}
+
+        if (t0 > t1)
+            return false;
+
+        A = lerp_vec(A, B, t0);
+        B = lerp_vec(A, B, t1);
+
+        return true;
+    }
+    
+    inline void projectToScreen(
+        Vec3& p,
+        int& screenX,
+        int& screenY,
+        double f,
+        double& depth)
+    {
+        double invZ = 1.0 / p.z;
+        if (CAMERA3D.lens==1){
+            p.x *= f * invZ;
+            p.y *= f * invZ;
+        }
+
+        screenX = std::clamp((int)((p.x + 1.0) * half_W), 0, WIDTH-1);
+        screenY = std::clamp((int)((p.y + 1.0) * half_H), 0, HEIGHT-1);
+
+        depth = invZ;
+    }
+    
+    void plotLineLow(int x0, int y0, int x1, int y1, LinePixels &pixel_locs){
+        int dx = x1 - x0;
+        int dy = y1 - y0;
+        line_length = (std::max(dx, dy)/skip_size) + 1; //for depth and colour blends
+        
+        dx = x1 - x0;
+        dy = y1 - y0;
+        int yi = 1;
+        if (dy < 0){
+            yi = -1;
+            dy = -dy;
+        }
+        int D = (2 * dy) - dx;
+        
+        int y = y0;
+        int new_line_length = (std::max(dx, dy)/skip_size) + 1;
+        pixel_locs.xs.reserve(new_line_length);
+        pixel_locs.ys.reserve(new_line_length);
+        
+        int ifcase = (2 * (dy - dx));
+        int elsecase = 2*dy;
+        
+        for (int x = x0; x <= x1; x +=skip_size) {
+            pixel_locs.xs.push_back(x);
+            pixel_locs.ys.push_back(y);
+            
+            for (int s = 0; s < skip_size; s++) {
+                if (D > 0) {
+                    y += yi;
+                    D += ifcase;
+                } else {
+                    D += elsecase;
+                }
+            }
+        }
+        
+    }
+    void plotLineHigh(int x0, int y0, int x1, int y1, LinePixels &pixel_locs){
+        int dx = x1 - x0;
+        int dy = y1 - y0;
+        line_length = (std::max(dx, dy)/skip_size) + 1;
+        
+        dx = x1 - x0;
+        dy = y1 - y0;
+        int xi = 1;
+        if (dx < 0){
+            xi = -1;
+            dx = -dx;
+        }
+        int D = (2 * dx) - dy;
+        int x = x0;
+        int new_line_length = (std::max(dx, dy)/skip_size) + 1;
+        pixel_locs.xs.reserve(new_line_length);
+        pixel_locs.ys.reserve(new_line_length);
+
+        int ifcase = (2 * (dx - dy));
+        int elsecase = 2*dx;
+        
+        for (int y = y0;y<=y1;y+=skip_size){
+            pixel_locs.xs.emplace_back(x);
+            pixel_locs.ys.emplace_back(y);
+            
+            for (int s = 0; s < skip_size; s++) {
+                if (D > 0){
+                    x = x + xi;
+                    D = D + ifcase;
+                }else{
+                    D = D + elsecase;
+                }
+            }
+        }
+    }
+
+    LinePixels bres(double x0, double y0, double x1, double y1){
+        LinePixels pixel_locs;
+        int x0i = (int)x0;
+        int y0i = (int)y0;
+        int x1i = (int)x1;
+        int y1i = (int)y1;
+        
+        
+        if (abs(y1i - y0i) < abs(x1i - x0i)){
+            if (x0i > x1i){
+                plotLineLow(x1i, y1i, x0i, y0i, pixel_locs);
+                //std::cout<<"A  ";
+                l_to_r = 0;
+            }else{
+                plotLineLow(x0i, y0i, x1i, y1i, pixel_locs);
+                //std::cout<<"B  ";
+                l_to_r = 1;
+            }
+        }else{
+            if (y0i > y1i){
+                plotLineHigh(x1i, y1i, x0i, y0i, pixel_locs);
+                //std::cout<<"C  ";
+                l_to_r = 0;
+            }else{
+                plotLineHigh(x0i, y0i, x1i, y1i, pixel_locs);
+                //std::cout<<"D  ";
+                l_to_r = 1;
+            }
+        }
+        return pixel_locs;
+    }
+    
+    void rasterizeLine(int x0, int y0, int x1, int y1)
+    {
+        pixel_locations = bres(x0,y0,x1,y1);
+        //int val;
+        //std::cin>>val;
+    }
+    void depth_colour_raster(double z0, double z1) {
+        
+        int pixel_count = pixel_locations.xs.size();
+        if (pixel_count < 1) return;
+        
+        pixel_locations.zs.resize(pixel_count);
+        pixel_locations.colours.resize(pixel_count);
+        
+        int start = l_to_r ? 0 : pixel_count - 1;
+        int end = l_to_r ? pixel_count : -1;
+        int step = l_to_r ? 1 : -1;
+        
+        double z_start = z0;
+        double r = clipped_point1.r;
+        double g = clipped_point1.g;
+        double b = clipped_point1.b;
+
+        double z_inc = (z1 - z0)/line_length;
+        double r_inc = (clipped_point2.r - clipped_point1.r) / double(line_length);
+        double g_inc = (clipped_point2.g - clipped_point1.g) / double(line_length);
+        double b_inc = (clipped_point2.b - clipped_point1.b) / double(line_length);
+        
+        for (int i = start; i != end; i += step) {
+            pixel_locations.zs[i] = z_start;
+
+            uint32_t packed =
+                (uint32_t(b)) |
+                (uint32_t(g) << 8) |
+                (uint32_t(r) << 16);
+
+            pixel_locations.colours[i] = packed;
+
+            z_start += z_inc;
+            r += r_inc;
+            g += g_inc;
+            b += b_inc;
+        }
+    }
+    
+    
+    void load_render()
+    {        
+        Vec3 A = worldToCameraMatrix(
+            { point1.x, point1.y, point1.z },
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+
+        Vec3 B = worldToCameraMatrix(
+            { point2.x, point2.y, point2.z },
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );       
+        
+
+        double t0, t1;
+        pixel_locations.xs.clear();
+        pixel_locations.ys.clear();
+        pixel_locations.zs.clear();
+        pixel_locations.colours.clear();
+
+        if (!clipLineToFrustum(A, B, CAMERA3D.nearPlane, t0, t1))
+        {
+            visible = false;
+            return;
+        }
+
+        visible = true;
+
+        int x0, y0, x1, y1;
+        double z0, z1;
+        
+        projectToScreen(A, x0, y0, CAMERA3D.f, z0);
+        projectToScreen(B, x1, y1, CAMERA3D.f, z1);
+        
+        //clipped_point1 = point1;
+        //clipped_point2 = point2;
+
+        clipped_point1.screenX_centre = x0;
+        clipped_point1.screenY_centre = y0;
+        clipped_point2.screenX_centre = x1;
+        clipped_point2.screenY_centre = y1;
+        
+        int point_distance = (std::max(abs(x1-x0),abs(y1-y0))+1);
+        int skip_mult = std::max(0,std::min(5,std::max(WIDTH,HEIGHT)/(point_distance*20)-2));
+        
+        skip_size = int((std::max(1,(int)(std::min(A.z,B.z))/3))+skip_mult); //further away = less line, smaller line = less line
+        
+        in_bounds = false;
+        if ((x0>=0 && x0<WIDTH && y0>=0 && y0<HEIGHT) && (x1>=0 && x1<WIDTH && y1>=0 && y1<HEIGHT)){
+            in_bounds = true;
+        }
+
+        clipped_point1.z_depth = z0;
+        clipped_point2.z_depth = z1;
+
+        // Correct color interpolation after clipping
+        int tr =  (point2.r - point1.r);
+        int tg =  (point2.g - point1.g);
+        int tb =  (point2.b - point1.b);
+        clipped_point1.r = point1.r + tr * t0;
+        clipped_point1.g = point1.g + tg * t0;
+        clipped_point1.b = point1.b + tb * t0;
+
+        clipped_point2.r = point1.r + tr * t1;
+        clipped_point2.g = point1.g + tg * t1;
+        clipped_point2.b = point1.b + tb * t1;
+
+        rasterizeLine(x0, y0, x1, y1);
+        
+        depth_colour_raster(z0, z1);
+    }
+    
+    
+    void render(){
+        if (!in_bounds){
+        WINDOWBUFFER.drawLineAtSafe(
+            pixel_locations.xs,
+            pixel_locations.ys,
+            pixel_locations.zs,
+            pixel_locations.colours
+        );
+        }
+        //std::cout<<pixel_locations.xs.size()<<" ";
+        WINDOWBUFFER.drawLineQuick(
+            pixel_locations.xs,
+            pixel_locations.ys,
+            pixel_locations.zs,
+            pixel_locations.colours
+        );
+        //std::cout<<"r ";
+    }
+    
+    
+};
+std::vector<Line3D> lines;
+
+
+
+
+
+
+
+
+
+struct rastered_Tri{
+    
+    double dm1;
+    double dm2;
+    double dm3;
+    int starting_y;
+    int starting_x;
+    int intermediate_y;
+    int intermediate_x;
+    int ending_y;
+    int ending_x;
+    bool cross;
+    
+    Vec3 point_A;
+    Vec3 point_B;
+    Vec3 point_C;
+    uint32_t col_A;
+    uint32_t col_B;
+    uint32_t col_C;
+    double transparencyA;
+    double transparencyB;
+    double transparencyC;
+};
+
+
+struct Plane {
+    double a, b, c, d;  // plane equation: ax + by + cz + d = 0
+
+    double distance(const Vec3& p) const {
+        return a*p.x + b*p.y + c*p.z + d;
+    }
+
+    bool inside(const Vec3& p) const {
+        return distance(p) >= 0.0;
+    }
+};
+
+struct ClipVertex {
+    Vec3 pos;
+    int r;
+    int g;
+    int b;
+    double a;
+    
+    uint32_t to_uint(){
+        uint32_t out =
+            (uint32_t(int(r)) << 16) |
+            (uint32_t(int(g)) << 8)  |
+            (uint32_t(int(b)));
+        return out;
+    }
+};
+
+
+struct Triangle3D{
+    Point3D point1;
+    Point3D point2;
+    Point3D point3;
+    
+    Vec3 A;
+    Vec3 B;
+    Vec3 C;
+    
+    bool filled = true;
+    
+    double close_point;
+    double far_point;
+    
+    uint32_t ID;
+    
+    bool visible;
+    bool is_point_cluster;
+    
+    rastered_Tri rastered_tris[5];
+    int rstr_count;
+    
+    int clust_dist = 2;
+    
+    bool get_transparency(){
+        return (point1.a==1 && point2.a==1 && point3.a==1);
+    }
+    
+    void rasterizeTriangle(Vec3& point_A, Vec3& point_B, Vec3& point_C,
+        double &dm1, double &dm2, double &dm3, 
+        int &starting_y, int &starting_x, 
+        int &intermediate_y, int &intermediate_x,
+        int &ending_y, int &ending_x,
+        bool &cross){
+        
+        starting_y = point_A.y;
+        starting_x = point_A.x;
+        
+        intermediate_y = point_B.y;
+        intermediate_x = point_B.x;
+        
+        ending_y = point_C.y;
+        ending_x = point_C.x;
+
+        if (intermediate_y < starting_y){
+            std::swap(starting_y, intermediate_y);
+            std::swap(starting_x, intermediate_x);
+        }
+        if (ending_y < starting_y){
+            std::swap(starting_y, ending_y);
+            std::swap(starting_x, ending_x);
+        }
+        if (ending_y < intermediate_y){
+            std::swap(intermediate_y, ending_y);
+            std::swap(intermediate_x, ending_x);
+        }
+        
+        //branchless
+        dm1 = (1-(ending_y == starting_y)) * ((double)(ending_x-starting_x)/(double)(ending_y-starting_y));
+        dm2 = (1-(intermediate_y == starting_y)) * ((double)(intermediate_x-starting_x)/(double)(intermediate_y-starting_y));
+        dm3 = (1-(ending_y == intermediate_y)) * ((double)(ending_x-intermediate_x)/(double)(ending_y-intermediate_y));
+        
+        int cross_check = (ending_x-starting_x)*(intermediate_y-starting_y)-(ending_y-starting_y)*(intermediate_x-starting_x);
+        cross = (cross_check>0);
+        
+    }
+    
+    
+    Vec3 projectToScreen(
+        Vec3 p,
+        double f)
+    {
+        double invZ = 1.0 / p.z;
+        if (CAMERA3D.lens==1){
+            p.x *= f * invZ;
+            p.y *= f * invZ;
+        }
+
+        p.x = (int)((p.x + 1.0) * half_W);
+        p.y = (int)((p.y + 1.0) * half_H);
+
+        p.z = invZ;
+        
+        return p;
+    }
+    
+    ClipVertex intersectPlane(
+        const Plane& plane,
+        const ClipVertex& P,
+        const ClipVertex& Q)
+    {
+        double dP = plane.distance(P.pos);
+        double dQ = plane.distance(Q.pos);
+        double t = dP / (dP - dQ);
+
+        ClipVertex out;
+        out.pos.x = P.pos.x + t * (Q.pos.x - P.pos.x);
+        out.pos.y = P.pos.y + t * (Q.pos.y - P.pos.y);
+        out.pos.z = P.pos.z + t * (Q.pos.z - P.pos.z);
+
+        out.r = P.r + t * (Q.r - P.r);
+        out.g = P.g + t * (Q.g - P.g);
+        out.b = P.b + t * (Q.b - P.b);
+        out.a = P.a + t * (Q.a - P.a);
+
+        return out;
+    }
+    
+    void clipPolygonAgainstPlane(std::vector<ClipVertex>& input,const Plane& plane, std::vector<ClipVertex>& output){
+        output.clear();
+
+        if (input.empty()){
+            return;
+        }
+        
+        bool currIn = plane.inside(input[0].pos);
+        bool nextIn;
+        const size_t n = input.size();
+        for (size_t i = 0; i < n; ++i) {
+
+            const ClipVertex& curr = input[i];
+            const ClipVertex& next = input[(i + 1 == n) ? 0 : i + 1];
+            
+            nextIn = plane.inside(next.pos);
+            if (currIn != nextIn){
+                output.emplace_back(intersectPlane(plane, curr, next));
+            }
+            if (nextIn){
+                output.emplace_back(next);
+            }
+            
+            currIn = nextIn;
+        }
+
+        std::swap(input,output);
+    }
+    
+    
+    void load_render(){
+        A = worldToCameraMatrix(
+            { point1.x, point1.y, point1.z },
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+
+        B = worldToCameraMatrix(
+            { point2.x, point2.y, point2.z },
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+        
+        C = worldToCameraMatrix(
+            { point3.x, point3.y, point3.z },
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+        
+        if (get_transparency()){
+            Vec3 e1 = B - A;
+            Vec3 e2 = C - A;
+
+            Vec3 normal = cross(e1, e2);
+            
+            double facing = dot(normal, A); //backface culling if not transparent
+
+            if (facing > 0.0) {
+                visible = false;
+                return;
+            }
+        }
+        
+        is_point_cluster = false;
+        rstr_count = 0;
+        
+        Vec3 p0 = projectToScreen(A, CAMERA3D.f);
+        Vec3 p1 = projectToScreen(B, CAMERA3D.f);
+        Vec3 p2 = projectToScreen(C, CAMERA3D.f);
+        
+        double p0dist = Vec3distance_circle(p0,p1);
+        double p1dist = Vec3distance_circle(p1,p2);
+        double p2dist = Vec3distance_circle(p2,p0);
+        
+        if (p0dist<clust_dist&&p1dist<clust_dist&&p2dist<clust_dist){
+            is_point_cluster = true;
+            visible = true;
+            return;
+        }
+        
+        close_point = std::max({A.z,B.z,C.z});
+        far_point = std::min({A.z,B.z,C.z});
+        
+        std::vector<ClipVertex> poly;
+        poly.reserve(15);
+        poly.emplace_back(ClipVertex{A,point1.r, point1.g, point1.b, point1.a});
+        poly.emplace_back(ClipVertex{B,point2.r, point2.g, point2.b, point2.a});
+        poly.emplace_back(ClipVertex{C,point3.r, point3.g, point3.b, point3.a});
+        std::vector<ClipVertex> poly_swap;
+        if (!(
+              (p0.x>=0 && p0.x < WIDTH && p0.z>CAMERA3D.nearPlane && p0.y>=0 && p0.y<HEIGHT)
+            &&(p1.x>=0 && p1.x < WIDTH && p1.z>CAMERA3D.nearPlane && p1.y>=0 && p1.y<HEIGHT)
+            &&(p2.x>=0 && p2.x < WIDTH && p2.z>CAMERA3D.nearPlane && p2.y>=0 && p2.y<HEIGHT)
+            )){
+            
+            poly_swap.reserve(15);//2**4-1
+            
+            Plane nearPlane  {0, 0, 1, -CAMERA3D.nearPlane};
+            Plane leftPlane  {1, 0, 1, 0};
+            Plane rightPlane {-1, 0, 1, 0};
+            Plane topPlane   {0,-1, 1, 0};
+            Plane bottomPlane{0, 1, 1, 0};       
+            
+            clipPolygonAgainstPlane(poly, nearPlane, poly_swap);
+            clipPolygonAgainstPlane(poly, leftPlane, poly_swap);
+            clipPolygonAgainstPlane(poly, rightPlane, poly_swap);
+            clipPolygonAgainstPlane(poly, topPlane, poly_swap);
+            clipPolygonAgainstPlane(poly, bottomPlane, poly_swap);
+            
+            if (poly.size() < 0.1){
+                visible = false;
+                return;
+            }
+        }
+
+        
+        visible = true;
+        
+        for (ClipVertex& v : poly){
+            v.pos = projectToScreen(v.pos, CAMERA3D.f);
+        }
+        
+        Vec3 v0pos = poly[0].pos;
+        uint32_t v0col = poly[0].to_uint();
+        double v0t = poly[0].a;
+        ClipVertex v1;
+        ClipVertex v2;
+        
+        rastered_Tri tri_poly;
+        double dm1 = 0;
+        double dm2 = 0;
+        double dm3 = 0; 
+        int starting_y = 0;
+        int starting_x = 0; 
+        int intermediate_y = 0;
+        int intermediate_x = 0;
+        int ending_y = 0;
+        int ending_x = 0;
+        bool cross = false;
+        
+        std::vector<int> xs1;
+        std::vector<int> xs2;
+        std::vector<int> ys;
+        
+        for (int i = 1; i < int(poly.size()) - 1; ++i) {
+            
+            v1 = poly[i];
+            v2 = poly[i + 1];
+            
+            rasterizeTriangle(v0pos, v1.pos, v2.pos,
+                dm1, dm2, dm3, 
+                starting_y, starting_x, 
+                intermediate_y, intermediate_x,
+                ending_y, ending_x,
+                cross);
+            
+            tri_poly.dm1=dm1;
+            tri_poly.dm2=dm2;
+            tri_poly.dm3=dm3;
+            tri_poly.starting_y=starting_y;
+            tri_poly.starting_x=starting_x;
+            tri_poly.intermediate_y=intermediate_y;
+            tri_poly.intermediate_x=intermediate_x;
+            tri_poly.ending_y=ending_y;
+            tri_poly.ending_x=ending_x;
+            tri_poly.cross=cross;
+            
+            tri_poly.point_A = v0pos;
+            tri_poly.col_A = v0col;
+            tri_poly.transparencyA = v0t;
+            
+            tri_poly.point_B = v1.pos;
+            tri_poly.col_B = v1.to_uint();
+            tri_poly.transparencyB = v1.a;
+            
+            tri_poly.point_C = v2.pos;
+            tri_poly.col_C = v2.to_uint();
+            tri_poly.transparencyC = v2.a;
+            rastered_tris[rstr_count] = tri_poly;
+            rstr_count++;            
+        }
+        
+        poly.clear();
+        poly_swap.clear();
+        //*/visible = false;
+    }
+    
+    void render(){
+        
+        auto drawFn = filled
+            ? ( get_transparency() ? &WindowBuffer::drawTriangle : &WindowBuffer::drawTriangle_transparent)
+            : &WindowBuffer::drawTriangle_unfilled;
+
+        for (int tri_p_count = 0; tri_p_count < rstr_count; ++tri_p_count) {
+            rastered_Tri& tri_poly = rastered_tris[tri_p_count];
+
+            (WINDOWBUFFER.*drawFn)(
+                tri_poly.dm1,
+                tri_poly.dm2,
+                tri_poly.dm3,
+                tri_poly.starting_y,
+                tri_poly.starting_x,
+                tri_poly.intermediate_y,
+                tri_poly.intermediate_x,
+                tri_poly.ending_y,
+                tri_poly.ending_x,
+                tri_poly.cross,
+                tri_poly.point_A, tri_poly.col_A, tri_poly.transparencyA,
+                tri_poly.point_B, tri_poly.col_B, tri_poly.transparencyB,
+                tri_poly.point_C, tri_poly.col_C, tri_poly.transparencyC
+            );
+        }
+        
+        //int pause;std::cin>>pause;
+        
+    }
+    
+};
+std::vector<Triangle3D> triangles;
+
+
+
+
+
+
+
+std::vector<Triangle3D> slicing(std::vector<Triangle3D>& arr, int X, int Y){
+    auto start = arr.begin() + X;
+    auto end = arr.begin() + Y + 1;
+    std::vector<Triangle3D> result(Y - X + 1);
+    copy(start, end, result.begin());
+    return result;
+}
+
+void replace_slice(std::vector<Triangle3D>& original,const std::vector<Triangle3D>& subset,int X) {
+    std::copy(subset.begin(), subset.end(), original.begin() + X);
+}
+struct Mesh3D{
+    uint64_t mesh_ID;
+    std::string mesh_class;
+
+    int start_index;
+    int end_index;
+
+    Vec3 centre_position;
+    double scale;
+    double furthest_point_radius;
+    Quaternion orientation = Quaternion::identity();
+    std::tuple<int,int,int,double> average_col;
+    
+    double world_radius;
+    double screen_radius;
+    
+    int clust_dist = 2;
+    
+    //canonical radius of the 1 x 1 cube is 0.0707107
+    
+    Vec3 projectToScreen(Vec3 p,double f){
+        double invZ = 1.0 / p.z;
+        if (CAMERA3D.lens==1){
+            p.x *= f * invZ;
+            p.y *= f * invZ;
+        }
+
+        p.x = (int)((p.x + 1.0) * half_W);
+        p.y = (int)((p.y + 1.0) * half_H);
+
+        p.z = invZ;
+        
+        return p;
+    }
+    
+    double find_mesh_screen_radius()
+    {
+        Vec3 camCenter = worldToCameraMatrix(
+            centre_position,
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+        
+        double world_radius = furthest_point_radius * scale;
+        if (camCenter.z <= CAMERA3D.nearPlane){
+            
+            if (camCenter.z+world_radius <= CAMERA3D.nearPlane){
+                return 0.0;
+            }
+            
+            return clust_dist+1;
+        }
+        
+        double screen_radius = CAMERA3D.f * half_W / camCenter.z;
+
+        return world_radius * screen_radius;
+    }
+    
+    
+    bool is_mesh_radius_visible(){
+        double mesh_radius = find_mesh_screen_radius();
+        if (mesh_radius <= clust_dist){ //clust_dist
+            return false;
+        }
+        return true;
+    };
+    
+    void scale_mesh(double scale_percent){
+        std::vector<Triangle3D> triangle_subset = slicing(triangles, start_index, end_index);
+        
+        scale = scale*scale_percent;
+        
+        for (Triangle3D& tri : triangle_subset){
+            tri.point1.x = centre_position.x + scale_percent * (tri.point1.x - centre_position.x);
+            tri.point2.x = centre_position.x + scale_percent * (tri.point2.x - centre_position.x);
+            tri.point3.x = centre_position.x + scale_percent * (tri.point3.x - centre_position.x);
+            
+            tri.point1.y = centre_position.y + scale_percent * (tri.point1.y - centre_position.y);
+            tri.point2.y = centre_position.y + scale_percent * (tri.point2.y - centre_position.y);
+            tri.point3.y = centre_position.y + scale_percent * (tri.point3.y - centre_position.y);
+            
+            tri.point1.z = centre_position.z + scale_percent * (tri.point1.z - centre_position.z);
+            tri.point2.z = centre_position.z + scale_percent * (tri.point2.z - centre_position.z);
+            tri.point3.z = centre_position.z + scale_percent * (tri.point3.z - centre_position.z);
+            
+        }
+        replace_slice(triangles, triangle_subset, start_index);
+    };
+    
+    void set_scale(double other_scale){
+        scale_mesh( other_scale/scale );
+        scale = other_scale;
+    };
+    
+    void set_scale_with_offset(double other_scale, double offset){
+        scale_mesh( (other_scale+offset)/scale );
+        scale = (other_scale+offset);
+    };
+    
+    void copy_scale_from(const Mesh3D& other){
+        set_scale(other.scale);
+    };
+    
+    void copy_scale_with_offset_from(const Mesh3D& other, double offset){
+        set_scale_with_offset(other.scale,offset);
+    };
+
+    void rotate_mesh(int direction, double angle) {
+        std::vector<Triangle3D> triangle_subset = slicing(triangles, start_index, end_index);
+
+        Vec3 worldAxis;
+
+        if (direction == 0){
+            worldAxis = {1,0,0};
+        }else if (direction == 1){
+            worldAxis = {-1,0,0};
+        }else if (direction == 2){
+            worldAxis = {0,1,0};
+        }else if (direction == 3){
+            worldAxis = {0,-1,0};
+        }else if (direction == 4){
+            worldAxis = {0,0,1};
+        }else if (direction == 5){
+            worldAxis = {0,0,-1};
+        }else return;
+
+        Quaternion q = fromAxisAngle(worldAxis, angle);
+
+        // world space rotation
+        orientation = (q * orientation).normalized();
+
+        for (Triangle3D& tri : triangle_subset) {
+            Vec3 p1 {
+                tri.point1.x - centre_position.x,
+                tri.point1.y - centre_position.y,
+                tri.point1.z - centre_position.z
+            };
+
+            Vec3 p2 {
+                tri.point2.x - centre_position.x,
+                tri.point2.y - centre_position.y,
+                tri.point2.z - centre_position.z
+            };
+
+            Vec3 p3 {
+                tri.point3.x - centre_position.x,
+                tri.point3.y - centre_position.y,
+                tri.point3.z - centre_position.z
+            };
+
+            p1 = rotateVec(q, p1);
+            p2 = rotateVec(q, p2);
+            p3 = rotateVec(q, p3);
+
+            tri.point1.x = p1.x + centre_position.x;
+            tri.point1.y = p1.y + centre_position.y;
+            tri.point1.z = p1.z + centre_position.z;
+
+            tri.point2.x = p2.x + centre_position.x;
+            tri.point2.y = p2.y + centre_position.y;
+            tri.point2.z = p2.z + centre_position.z;
+
+            tri.point3.x = p3.x + centre_position.x;
+            tri.point3.y = p3.y + centre_position.y;
+            tri.point3.z = p3.z + centre_position.z;
+        }
+
+        replace_slice(triangles, triangle_subset, start_index);
+    }
+
+    void set_orientation(const Quaternion& target) {
+        std::vector<Triangle3D> triangle_subset = slicing(triangles, start_index, end_index);
+
+        Quaternion delta = (target * inverse(orientation)).normalized();
+
+        for (Triangle3D& tri : triangle_subset) {
+            Vec3 p1 {
+                tri.point1.x - centre_position.x,
+                tri.point1.y - centre_position.y,
+                tri.point1.z - centre_position.z
+            };
+
+            Vec3 p2 {
+                tri.point2.x - centre_position.x,
+                tri.point2.y - centre_position.y,
+                tri.point2.z - centre_position.z
+            };
+
+            Vec3 p3 {
+                tri.point3.x - centre_position.x,
+                tri.point3.y - centre_position.y,
+                tri.point3.z - centre_position.z
+            };
+
+            p1 = rotateVec(delta, p1);
+            p2 = rotateVec(delta, p2);
+            p3 = rotateVec(delta, p3);
+
+            tri.point1.x = p1.x + centre_position.x;
+            tri.point1.y = p1.y + centre_position.y;
+            tri.point1.z = p1.z + centre_position.z;
+
+            tri.point2.x = p2.x + centre_position.x;
+            tri.point2.y = p2.y + centre_position.y;
+            tri.point2.z = p2.z + centre_position.z;
+
+            tri.point3.x = p3.x + centre_position.x;
+            tri.point3.y = p3.y + centre_position.y;
+            tri.point3.z = p3.z + centre_position.z;
+        }
+
+        replace_slice(triangles, triangle_subset, start_index);
+
+        orientation = target;
+    }
+
+    void copy_rotation_from(const Mesh3D& other) {
+        set_orientation(other.orientation);
+    }
+    
+        
+    void move_mesh(int direction, double speed){ //input, w/s/a/d/q/e  ->0 ... 5
+        std::vector<Triangle3D> triangle_subset = slicing(triangles,start_index,end_index);
+        
+        double x_move_dist = 0;
+        double y_move_dist = 0;
+        double z_move_dist = 0;
+        
+        if (direction == 0){
+            z_move_dist=z_move_dist+speed;
+        }
+        else if (direction == 1){
+            z_move_dist=z_move_dist-speed;
+        }
+        else if (direction == 2){
+            x_move_dist=x_move_dist-speed;
+        }
+        else if (direction == 3){
+            x_move_dist=x_move_dist+speed;
+        }
+        else if (direction == 4){
+            y_move_dist=y_move_dist+speed;
+        }
+        else if (direction == 5){
+            y_move_dist=y_move_dist-speed;
+        }
+        
+        centre_position.x = centre_position.x+x_move_dist;
+        centre_position.y = centre_position.y+y_move_dist;
+        centre_position.z = centre_position.z+z_move_dist;
+        
+        for (Triangle3D& tri : triangle_subset){
+            if (x_move_dist!=0){
+                tri.point1.x=tri.point1.x+x_move_dist;
+                tri.point2.x=tri.point2.x+x_move_dist;
+                tri.point3.x=tri.point3.x+x_move_dist;
+            }
+            if (y_move_dist!=0){
+                tri.point1.y=tri.point1.y+y_move_dist;
+                tri.point2.y=tri.point2.y+y_move_dist;
+                tri.point3.y=tri.point3.y+y_move_dist;
+            }
+            if (z_move_dist!=0){
+                tri.point1.z=tri.point1.z+z_move_dist;
+                tri.point2.z=tri.point2.z+z_move_dist;
+                tri.point3.z=tri.point3.z+z_move_dist;
+            }
+            
+        }
+        replace_slice(triangles, triangle_subset, start_index);
+    }
+    
+    void set_position(Vec3 new_position){
+        std::vector<Triangle3D> triangle_subset = slicing(triangles,start_index,end_index);
+        double new_x, new_y, new_z;
+        new_x = new_position.x;
+        new_y = new_position.y;
+        new_z = new_position.z;
+        
+        double x_offset = new_x - centre_position.x;
+        double y_offset = new_y - centre_position.y;
+        double z_offset = new_z - centre_position.z;
+        
+        
+        for (Triangle3D& tri : triangle_subset){
+            tri.point1.x=tri.point1.x + x_offset;
+            tri.point1.y=tri.point1.y + y_offset;
+            tri.point1.z=tri.point1.z + z_offset;
+            tri.point2.x=tri.point2.x + x_offset;
+            tri.point2.y=tri.point2.y + y_offset;
+            tri.point2.z=tri.point2.z + z_offset;
+            tri.point3.x=tri.point3.x + x_offset;
+            tri.point3.y=tri.point3.y + y_offset;
+            tri.point3.z=tri.point3.z + z_offset;
+        }
+        
+        centre_position.x = new_x;
+        centre_position.y = new_y;
+        centre_position.z = new_z;
+        replace_slice(triangles, triangle_subset, start_index);
+        
+    }
+    
+    void copy_position_from(const Mesh3D& other){
+        set_position(other.centre_position);
+    }
+    
+    
+    
+    void colour_set(int r, int g, int b, double a){
+        std::vector<Triangle3D> triangle_subset = slicing(triangles,start_index,end_index);
+        for (Triangle3D& tri : triangle_subset){
+            if (a>=0){
+                tri.point1.a=a;
+                tri.point2.a=a;
+                tri.point3.a=a;
+            }
+            if (r>=0){
+                tri.point1.r=r;
+                tri.point2.r=r;
+                tri.point3.r=r;
+            }
+            if (g>=0){
+                tri.point1.g=g;
+                tri.point2.g=g;
+                tri.point3.g=g;
+            }
+            if (b>=0){
+                tri.point1.b=b;
+                tri.point2.b=b;
+                tri.point3.b=b;
+            }
+        }
+        replace_slice(triangles, triangle_subset, start_index);
+        
+    }
+};
+std::vector<Mesh3D> meshes;
+
+
+void print_meshes(){
+    for(Mesh3D mesh : meshes){
+        std::cout<<mesh.mesh_ID<<" "<<mesh.mesh_class<<", ";
+    };
+    std::cout<<"\n";
+};
+
+uint64_t create_mesh(std::string mesh_class, int tri_count){
+    Mesh3D new_mesh;
+    new_mesh.mesh_ID = meshes.size();
+    new_mesh.mesh_class = mesh_class;
+    int end_index = triangles.size()-1;
+    int start_index = end_index - tri_count+1;
+    new_mesh.start_index = start_index;
+    new_mesh.end_index = end_index;
+    
+    new_mesh.scale = 1;
+    
+    double centre_x = 0;
+    double centre_y = 0;
+    double centre_z = 0;
+    int average_r = 0;
+    int average_g = 0;
+    int average_b = 0;
+    double average_a = 1;
+    std::vector<Triangle3D> triangle_subset = slicing(triangles,start_index,end_index);
+    for (Triangle3D& tri : triangle_subset){
+        centre_x = centre_x+tri.point1.x;
+        centre_x = centre_x+tri.point2.x;
+        centre_x = centre_x+tri.point3.x;
+        
+        centre_y = centre_y+tri.point1.y;
+        centre_y = centre_y+tri.point2.y;
+        centre_y = centre_y+tri.point3.y;
+        
+        centre_z = centre_z+tri.point1.z;
+        centre_z = centre_z+tri.point2.z;
+        centre_z = centre_z+tri.point3.z;
+        
+        average_r = average_r+tri.point1.r;
+        average_r = average_r+tri.point2.r;
+        average_r = average_r+tri.point3.r;
+        
+        average_g = average_g+tri.point1.g;
+        average_g = average_g+tri.point2.g;
+        average_g = average_g+tri.point3.g;
+        
+        average_b = average_b+tri.point1.b;
+        average_b = average_b+tri.point2.b;
+        average_b = average_b+tri.point3.b;
+        
+        average_a = average_a+tri.point1.a;
+        average_a = average_a+tri.point2.a;
+        average_a = average_a+tri.point3.a;
+    };
+    int vertex_count = tri_count*3;
+    centre_x = centre_x/vertex_count;
+    centre_y = centre_y/vertex_count;
+    centre_z = centre_z/vertex_count;
+    average_r = int(average_r/vertex_count);
+    average_g = int(average_g/vertex_count);
+    average_b = int(average_b/vertex_count);
+    average_a = average_a/(vertex_count+1);
+    
+    //for textures we will replace the triangle points with just an average texture face colour for the tri (initialised avg for textures)
+    
+    new_mesh.average_col = std::tuple(average_r,average_g,average_b,average_a);
+    
+    Vec3 centre_position = {centre_x,centre_y,centre_z};
+    double furthest_distance = 0;
+    
+    
+    int tri_ID = 0;
+    for (Triangle3D& tri : triangle_subset){
+        Vec3 p1pos = {tri.point1.x,tri.point1.y,tri.point1.z};
+        Vec3 p2pos = {tri.point1.x,tri.point1.y,tri.point1.z};
+        Vec3 p3pos = {tri.point1.x,tri.point1.y,tri.point1.z};
+        double d1 = Vec3distance_circle(centre_position,p1pos);
+        if (d1>furthest_distance){
+            furthest_distance=d1;
+        }
+        double d2 = Vec3distance_circle(centre_position,p2pos);
+        if (d2>furthest_distance){
+            furthest_distance=d2;
+        }
+        double d3 = Vec3distance_circle(centre_position,p3pos);
+        if (d3>furthest_distance){
+            furthest_distance=d3;
+        }
+        tri_ID++;
+    }
+    new_mesh.furthest_point_radius = furthest_distance;
+    
+    new_mesh.centre_position = centre_position;
+    new_mesh.orientation = Quaternion{0,0,0,1};
+    
+    meshes.push_back(new_mesh);
+    
+    return new_mesh.mesh_ID;
+};
+
+
+
+
+std::tuple<int,int,int,double> random_col(std::tuple<int,int,int,double> col){
+    int r,g,b;
+    double a;
+    std::tie(r,g,b,a) = col;
+    
+    r=r-10+rand()%20;
+    g=g-10+rand()%20;
+    b=b-10+rand()%20;
+    
+    if (r<0){r=0;}
+    if (r>255){r=255;}
+    
+    if (g<0){g=0;}
+    if (g>255){g=255;}
+    
+    if (b<0){b=0;}
+    if (b>255){b=255;}
+    return std::tuple(r,g,b,a);
+}
+
+Triangle3D create_basic_tri(std::tuple<double,double,double> p1_pos, std::tuple<double,double,double> p2_pos, std::tuple<double,double,double> p3_pos, std::tuple<int,int,int,double> col){ //colour here is rgba
+    
+    
+    Triangle3D new_triangle;
+    
+    int r,g,b;
+    double a;
+    std::tie(r,g,b,a) = col;
+    
+    double p1x,p1y,p1z;
+    std::tie(p1x,p1y,p1z) = p1_pos;
+    double p2x,p2y,p2z;
+    std::tie(p2x,p2y,p2z) = p2_pos;
+    double p3x,p3y,p3z;
+    std::tie(p3x,p3y,p3z) = p3_pos;
+    
+    Point3D p1;
+    Point3D p2;
+    Point3D p3;
+    p1.x = p1x;
+    p1.y = p1y;
+    p1.z = p1z;
+    p1.r = r;
+    p1.g = g;
+    p1.b = b;
+    p1.a = a;
+    p1.size = 0.005;
+    
+    p2.x = p2x;
+    p2.y = p2y;
+    p2.z = p2z;
+    p2.r = r;
+    p2.g = g;
+    p2.b = b;
+    p2.a = a;
+    p2.size = 0.005;
+    
+    p3.x = p3x;
+    p3.y = p3y;
+    p3.z = p3z;
+    p3.r = r;
+    p3.g = g;
+    p3.b = b;
+    p3.a = a;
+    p3.size = 0.005;
+    
+    new_triangle.point1 = p1;
+    new_triangle.point2 = p2;
+    new_triangle.point3 = p3;
+    
+    return new_triangle;
+};
+
+std::vector<Triangle3D> create_basic_cube(std::tuple<double,double,double> pos, std::tuple<double,double,double> size, std::tuple<int,int,int,double> col){
+    
+    std::vector<Triangle3D> new_triangles;
+    
+    std::vector<std::tuple<double,double,double>> corners;
+    
+    //cube is positioned from bottom left front at 0 to top right back at 1
+    
+    double x,y,z;
+    std::tie(x,y,z) = pos;
+    double w,h,d;
+    std::tie(w,h,d) = size;
+    double x2 = x+w;
+    double y2 = y+h;
+    double z2 = z+d;
+    
+    corners.push_back(std::tuple(x,y,z));
+    corners.push_back(std::tuple(x,y,z2));
+    corners.push_back(std::tuple(x,y2,z));
+    corners.push_back(std::tuple(x,y2,z2));
+    
+    corners.push_back(std::tuple(x2,y,z));
+    corners.push_back(std::tuple(x2,y,z2));
+    corners.push_back(std::tuple(x2,y2,z));
+    corners.push_back(std::tuple(x2,y2,z2));
+    
+    //top
+    new_triangles.push_back(create_basic_tri(corners[2],corners[3],corners[6], col));
+    new_triangles.push_back(create_basic_tri(corners[6],corners[3],corners[7], col));
+    //bottom
+    new_triangles.push_back(create_basic_tri(corners[0],corners[4],corners[1], col));
+    new_triangles.push_back(create_basic_tri(corners[1],corners[4],corners[5], col));
+    //left
+    new_triangles.push_back(create_basic_tri(corners[0],corners[1],corners[2], col));
+    new_triangles.push_back(create_basic_tri(corners[2],corners[1],corners[3], col));
+    //right
+    new_triangles.push_back(create_basic_tri(corners[4],corners[6],corners[5], col));
+    new_triangles.push_back(create_basic_tri(corners[5],corners[6],corners[7], col));
+    //front
+    new_triangles.push_back(create_basic_tri(corners[0],corners[2],corners[4], col));
+    new_triangles.push_back(create_basic_tri(corners[4],corners[2],corners[6], col));
+    //back
+    new_triangles.push_back(create_basic_tri(corners[1],corners[5],corners[3], col));
+    new_triangles.push_back(create_basic_tri(corners[3],corners[5],corners[7], col));
+    
+    return new_triangles;
+};
+
+std::vector<Triangle3D> create_basic_torus(std::tuple<double,double,double> pos, std::tuple<double,double,double> size, std::tuple<int,int,int,double> col){
+    
+    int ring_segments = 10;
+    int tube_segments = 6;
+    double r;
+    double R;
+    double scale;
+    std::tie(r,R,scale) = size;
+    
+    double px, py, pz;
+    std::tie(px, py, pz) = pos;
+    
+    std::vector<std::tuple<double,double,double>> vertices;
+    
+    for (int i = 0; i<ring_segments; i++) {
+        double u = 2.0 * PI * i / ring_segments;
+
+        for (int j = 0; j<tube_segments; j++) {
+            double v = 2.0 * PI * j / tube_segments;
+
+            double x = (R + r * std::cos(v)) * std::cos(u);
+            double y = (R + r * std::cos(v)) * std::sin(u);
+            double z = r * std::sin(v);
+            
+            x = x*scale + px;
+            y = y*scale + py;
+            z = z*scale + pz;
+
+            vertices.push_back({x,y,z});
+        }
+    }
+    
+    
+    std::vector<Triangle3D> tris;
+
+    for (int i = 0; i<ring_segments; i++) {
+        int nextI = (i + 1) % ring_segments;
+
+        for (int j = 0; j<tube_segments; j++) {
+            int nextJ = (j + 1) % tube_segments;
+
+            int a = i * tube_segments + j;
+            int b = nextI * tube_segments + j;
+            int c = nextI * tube_segments + nextJ;
+            int d = i * tube_segments + nextJ;
+            
+            
+
+            tris.push_back(
+                create_basic_tri(
+                    vertices[a],
+                    vertices[b],
+                    vertices[c],
+                    random_col(col)
+                )
+            );
+
+            tris.push_back(
+                create_basic_tri(
+                    vertices[a],
+                    vertices[c],
+                    vertices[d],
+                    random_col(col)
+                )
+            );
+        }
+    }
+    
+    
+    return tris;
+    
+    
+    
+}
+
+
+
+
+
+int render_2d_RECT(int x, int y, int w, int h, std::tuple<int,int,int> col){
+    int r;
+    int g;
+    int b;
+    std::tie(r,g,b) = col;
+    for (int xpos=x;xpos<w;xpos++){
+        for (int ypos=y;ypos<h;ypos++){
+            WINDOWBUFFER.drawUI(xpos,ypos,r,g,b);
+        }   
+    }
+    
+    return 0;
+}
+
+
+
+int renderUI(){
+    /*for (int x=0;x<100;x++){
+        for (int y=0;y<20;y++){
+            WINDOWBUFFER.drawUI(x,y,255,255,255);
+        }   
+    }*/
+    render_2d_RECT(0,0,100,20,std::tuple(255,255,255));
+    
+    return 0;
+}
+
+bool NO_XRAY = true;
+bool move_mode = false;
+uint64_t selected_mesh = 0;
+
+
+int renderScene(){
+    
+    
+    auto before = std::chrono::high_resolution_clock::now();
+    auto after = std::chrono::high_resolution_clock::now();
+    double elapsed = std::chrono::duration<double>(after - before).count(); 
+    
+    
+    //CAMERA3D.position = {3.62318, 3.53105, 1.92564};
+    //std::cout<<CAMERA3D.position.x<<" "<<CAMERA3D.position.y<<" "<<CAMERA3D.position.z<<"\n";
+    
+    CAMERA3D.viewRot = buildViewRotationMatrix(CAMERA3D.orientation);
+    
+    
+    std::vector<Point3D> temp_mesh_points;
+    std::vector<std::vector<int>> invisiblePerThread_meshes(THREAD_COUNT);
+    
+    std::vector<std::vector<int>> visiblePerThread_triangle_points(THREAD_COUNT);
+    std::vector<std::vector<int>> visiblePerThread_triangle_indexes(THREAD_COUNT);
+    
+    int chunkSizeMeshes = meshes.size() / THREAD_COUNT;
+    for (int m = 0; m < int(THREAD_COUNT); ++m) { 
+        int start = m * chunkSizeMeshes; 
+        int end = (m == int(THREAD_COUNT) - 1) ? meshes.size() : start + chunkSizeMeshes; 
+        
+        pool.enqueue([=, &invisiblePerThread_meshes, &visiblePerThread_triangle_points, &visiblePerThread_triangle_indexes]() {
+            std::vector<int>& local_invisible_meshes = invisiblePerThread_meshes[m];
+            
+            std::vector<int>& local_point_clusters = visiblePerThread_triangle_points[m];
+            std::vector<int>& local_indexes = visiblePerThread_triangle_indexes[m];
+            
+
+            for (int i = start; i < end; ++i) {
+                Mesh3D* mesh = &meshes[i];
+                mesh->mesh_ID = i;
+                if (!mesh->is_mesh_radius_visible()) {
+                    local_invisible_meshes.push_back(i);
+                }else{
+                    for (int curr_index = mesh->start_index; curr_index<=mesh->end_index;curr_index++){
+                        
+                        Triangle3D* tri = &triangles[curr_index];
+                        tri->ID = curr_index;
+                        
+                        tri->load_render();
+                        if (tri->visible) {
+                            if (tri->is_point_cluster){  //potentially convert into a point if small enough
+                                local_point_clusters.push_back(curr_index);
+                            }else{
+                                local_indexes.push_back(curr_index);
+                            }
+                        }
+                        
+                    }
+                }
+            }
+        }); 
+    }
+    pool.wait(); 
+    
+    for (int m = 0; m < int(THREAD_COUNT); ++m) {
+        for (int inv_mesh_ID : invisiblePerThread_meshes[m]) {
+            Mesh3D& inv_mesh = meshes[inv_mesh_ID];
+            
+            Point3D mesh_clust;
+            mesh_clust.ID = inv_mesh_ID;
+            mesh_clust.x = inv_mesh.centre_position.x;
+            mesh_clust.y = inv_mesh.centre_position.y;
+            mesh_clust.z = inv_mesh.centre_position.z;
+            mesh_clust.size = inv_mesh.world_radius * inv_mesh.screen_radius; 
+            mesh_clust.no_resize = true;
+            std::tie(mesh_clust.r,mesh_clust.g,mesh_clust.b,mesh_clust.a) = inv_mesh.average_col;
+            temp_mesh_points.push_back(mesh_clust);
+        }
+    }
+    
+    
+    
+    
+    int number_of_triangles = 0;
+    
+    std::vector<int> transparent_tris_indexes;
+    
+    for (int m = 0; m < int(THREAD_COUNT); ++m) {
+        for (int tri_ID : visiblePerThread_triangle_indexes[m]) {
+            Triangle3D& tri = triangles[tri_ID];
+             if (tri.visible){
+                if (tri.get_transparency()){
+                    number_of_triangles++;
+                    tri.render();
+                }else{
+                    transparent_tris_indexes.push_back(tri.ID); //ID always matches position in list
+                }
+            }
+        }
+    }
+    
+    
+    std::vector<Point3D*> temp_triangle_points;
+    
+    
+    //std::cout<<"mc size :"<<temp_mesh_points.size()<<"\n";
+    for (Point3D& mesh_clust : temp_mesh_points){
+        temp_triangle_points.push_back(&mesh_clust);
+    }
+    
+    
+    int number_of_point_clusters = 0;
+    for (int t = 0; t < int(THREAD_COUNT); ++t) {
+        number_of_point_clusters+= int(visiblePerThread_triangle_points[t].size());
+        for (int& ptc : visiblePerThread_triangle_points[t]) {
+            temp_triangle_points.push_back(&triangles[ptc].point1);
+            temp_triangle_points.push_back(&triangles[ptc].point2);
+            temp_triangle_points.push_back(&triangles[ptc].point3);
+        }
+    }
+    
+    
+     before = std::chrono::high_resolution_clock::now();
+    
+    
+    
+     after = std::chrono::high_resolution_clock::now();
+     elapsed = std::chrono::duration<double>(after - before).count(); 
+    //std::cout<<"B ";
+    //std::cout<<" Tload: "<<elapsed<<" |";
+    
+    
+     before = std::chrono::high_resolution_clock::now();    
+    
+    
+    std::vector<std::vector<Point3D*>> visiblePerThread_clustpoints(THREAD_COUNT);
+    
+    int chunkSize_clustPoints = temp_triangle_points.size() / THREAD_COUNT;
+    for (int t = 0; t < int(THREAD_COUNT); ++t) { 
+        int start = t * chunkSize_clustPoints; 
+        int end = (t == int(THREAD_COUNT) - 1) ? temp_triangle_points.size() : start + chunkSize_clustPoints; 
+        
+        pool.enqueue([=, &visiblePerThread_clustpoints, &temp_triangle_points]() {
+            std::vector<Point3D*>& local = visiblePerThread_clustpoints[t];
+
+            for (int i = start; i < end; ++i) {
+                Point3D* p = temp_triangle_points[i];
+                p->ID = i;
+                p->load_render();
+                if (p->visible == 1) {
+                    if (p->sizePixels <=2 and p->a==1){
+                        p->quick_render();
+                    }else{
+                        temp_triangle_points[i] = p;
+                        local.push_back(temp_triangle_points[i]);
+                    }
+                }
+            }
+        }); 
+    }
+    pool.wait(); 
+    
+    
+    std::vector<int> transparent_point_clusters_indexes;
+    for (int t = 0; t < int(THREAD_COUNT); ++t) {
+        for (Point3D* p : visiblePerThread_clustpoints[t]) {
+            if (p->a==1){
+                p->render();
+            }else{
+                transparent_point_clusters_indexes.push_back(p->ID);
+            }
+        }
+    }
+    
+     after = std::chrono::high_resolution_clock::now();
+     elapsed = std::chrono::duration<double>(after - before).count(); 
+    //std::cout<<" clusters: "<<elapsed<<" |"<<number_of_point_clusters<<" |";
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    std::vector<std::vector<Line3D*>> visiblePerThread_lines(THREAD_COUNT);
+    std::vector<Line3D> accumulate_merge_lines(THREAD_COUNT);
+    
+    
+      before = std::chrono::high_resolution_clock::now();
+    
+    /*
+    for(Line3D &l : lines){
+        l.load_render();
+    }*/
+    
+    int chunkSizeLines = lines.size() / THREAD_COUNT;
+    for (int t = 0; t < int(THREAD_COUNT); ++t) { 
+        int start = t * chunkSizeLines; 
+        int end = (t == int(THREAD_COUNT) - 1) ? lines.size() : start + chunkSizeLines; 
+        
+        pool.enqueue([=, &visiblePerThread_lines, &accumulate_merge_lines]() {
+            std::vector<Line3D*>& local = visiblePerThread_lines[t];
+            Line3D& accumulate_merge_line = accumulate_merge_lines[t];
+
+            for (int i = start; i < end; ++i) {
+                Line3D l = lines[i]; //fast local copy
+                l.load_render();
+                if (l.visible == 1) {
+                    if (l.skip_size>1){ 
+                        accumulate_merge_line.merge(l.pixel_locations);
+                    }else{
+                        lines[i] = l; //load prerender
+                        local.push_back(&lines[i]); //pass original
+                    }
+                }
+            }
+        }); 
+    } 
+    
+    pool.wait(); 
+    
+    for (Line3D& acc_line : accumulate_merge_lines){
+        acc_line.in_bounds = true;
+        acc_line.render();
+    }
+    
+     after = std::chrono::high_resolution_clock::now();
+     elapsed = std::chrono::duration<double>(after - before).count(); 
+    
+    int number_of_lines = 0;
+    
+    for (int t = 0; t < int(THREAD_COUNT); ++t) {
+        number_of_lines+= int(visiblePerThread_lines[t].size());
+        for (Line3D* l : visiblePerThread_lines[t]) {
+            l->render();
+        }
+    }
+    
+    for (auto& threadVector : visiblePerThread_lines) {
+        threadVector.clear();
+    }
+    accumulate_merge_lines.clear();
+    //std::cout<<" | lines: "<<number_of_lines<<" load: "<<elapsed<<" |";
+    
+     after = std::chrono::high_resolution_clock::now();
+     elapsed = std::chrono::duration<double>(after - before).count(); 
+    //std::cout<<" render: "<<elapsed;
+    
+    
+    
+    //----render points
+      before = std::chrono::high_resolution_clock::now();
+    
+    std::vector<std::vector<Point3D*>> visiblePerThread_points(THREAD_COUNT); //make the threads check point visibility
+    
+    for (auto& threadVector : visiblePerThread_points) {
+        threadVector.clear();
+    }
+    
+    int chunkSizePoints = points.size() / THREAD_COUNT;
+    for (int t = 0; t < int(THREAD_COUNT); ++t) { 
+        int start = t * chunkSizePoints; 
+        int end = (t == int(THREAD_COUNT) - 1) ? points.size() : start + chunkSizePoints; 
+        
+        pool.enqueue([=, &visiblePerThread_points]() {
+            std::vector<Point3D*>& local = visiblePerThread_points[t];
+
+            for (int i = start; i < end; ++i) {
+                Point3D p = points[i]; //fast local copy
+                p.load_render();
+                p.ID = i;
+                if (p.visible == 1) {
+                    points[i] = p; //load prerender
+                    local.push_back(&points[i]); //pass original
+                }
+            }
+        }); 
+    } 
+    
+    pool.wait(); 
+    
+     after = std::chrono::high_resolution_clock::now();
+    
+     elapsed = std::chrono::duration<double>(after - before).count(); 
+    
+    //std::cout<<" points: "<<elapsed<<" ";
+    
+    before = std::chrono::high_resolution_clock::now();
+
+    int number_of_points = 0;
+    
+    std::vector<int> transparent_points_indexes;
+    
+    for (int t = 0; t < int(THREAD_COUNT); ++t) {
+        number_of_points+= int(visiblePerThread_points[t].size());
+        for (Point3D* p : visiblePerThread_points[t]) {
+            if (p->a==1){
+                p->render();
+            }else{
+                transparent_points_indexes.push_back(p->ID);
+            }
+        }
+    }
+    
+    for (auto& threadVector : visiblePerThread_points) {
+        threadVector.clear();
+    }
+    
+    renderUI(); 
+    
+    after = std::chrono::high_resolution_clock::now();
+    
+    elapsed = std::chrono::duration<double>(after - before).count(); 
+    
+    //std::cout<<elapsed<<" ";
+    
+    //std::cout<<number_of_points<<"   ";
+    //----render points
+    
+    
+    
+    // TRANSPARENCY BELOW
+    
+    WINDOWBUFFER.initialise_transparency();
+    
+    
+    for (int t_index : transparent_tris_indexes){
+        Triangle3D& tri = triangles[t_index];
+        tri.render();
+        
+    }
+    
+    for (int p_index : transparent_point_clusters_indexes){
+        Point3D* point = temp_triangle_points[p_index];
+        point->render();
+    }
+    
+    for (int p_index : transparent_points_indexes){
+        Point3D& point = points[p_index];
+        point.render();
+    }
+    
+    WINDOWBUFFER.render_transparency_buffer();
+    
+    
+    
+    return 0; 
+
+}
+
+
+int handleInputs(){
+    
+    double moveSpeed = CAMERA3D.moveSpeed * DELTATIME * TARGETFPS;
+    double rotateSpeed = CAMERA3D.rotateSpeed * DELTATIME * TARGETFPS;
+    //std::cout<<DELTATIME;
+    
+    
+    
+    for (int i = 0; i < Button::BUTTONS_COUNT; i++)
+    {
+        std::string keyname = "blank";
+        std::string pressed_keyname = "blank";
+        
+        if (WINDOWDATA.input.keyBoard[i].held){
+            keyname = std::string(Button::buttonNames[i]);
+            //std::cout << keyname << " ";
+        }
+        if (WINDOWDATA.input.keyBoard[i].pressed){
+            pressed_keyname = std::string(Button::buttonNames[i]);
+        }
+        
+        
+    }
+    //std::cout << "\n";
+    
+    return 0;
+}
+
+
+void getDelta(){
+    auto now = std::chrono::high_resolution_clock::now();
+    DELTATIME = std::chrono::duration<double>(now - LASTTIME).count();
+    LASTTIME = now;
+}
+
+void countFrame(){
+    FRAMECOUNT++; 
+    auto now = std::chrono::high_resolution_clock::now(); 
+    double elapsed = std::chrono::duration<double>(now - LASTTIME_FRAME).count(); 
+    if (elapsed >= 1.0) { 
+        FPS = FRAMECOUNT / elapsed; 
+        FRAMECOUNT = 0; 
+        LASTTIME_FRAME = now; 
+        assert((FPS>0.2)==true); //crash or error failsafe
+    } 
+}
+
+
+
+
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    LRESULT result = 0;
+    
+    switch (msg)
+    {
+        case WM_CREATE: //create FPS timer on creation
+        {
+            SetTimer(hwnd, 1, 1000/(TARGETFPS), nullptr); // ~100 fps (10 milliseconds per interval)
+            return 0;
+        }
+
+        case WM_TIMER: //every frame do ...
+        {
+            getDelta();
+            countFrame();
+            
+            InvalidateRect(hwnd, nullptr, FALSE); //mark screen as available to draw
+            
+            handleInputs();
+            
+            processInputAfter(WINDOWDATA.input);
+            
+            return 0;
+        }
+        
+        case WM_PAINT: //draw
+        {
+
+            PAINTSTRUCT Paint;
+            HDC hdc = BeginPaint(hwnd, &Paint);
+            
+            WINDOWBUFFER.clear();
+            
+            renderScene();
+
+            StretchDIBits(
+                hdc,
+                0, 0, WIDTH, HEIGHT,
+                0, 0, WIDTH, HEIGHT,
+                WINDOWBUFFER.colour_buffer,
+                &bitmapInfo,
+                DIB_RGB_COLORS,
+                SRCCOPY
+            );
+            
+            
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, RGB(0, 0, 0));
+
+            char fpsText[64];
+            sprintf_s(fpsText, "FPS: %.1f", FPS);
+            
+            TextOutA(
+                hdc,
+                5,
+                HEIGHT - 20,
+                fpsText,
+                (int)strlen(fpsText)
+            );
+
+            EndPaint(hwnd, &Paint);
+            
+            return 0;
+        }
+        
+        case WM_LBUTTONDOWN:
+            processEventButton(WINDOWDATA.input.lMouseButton, true);
+        break;
+        case WM_LBUTTONUP:
+            processEventButton(WINDOWDATA.input.lMouseButton, false);
+        break;
+        
+        case WM_RBUTTONDOWN:
+            processEventButton(WINDOWDATA.input.rMouseButton, true);
+        break;
+        case WM_RBUTTONUP:
+            processEventButton(WINDOWDATA.input.rMouseButton, false);
+        break;
+        
+        
+        case WM_SYSKEYDOWN:
+        case WM_KEYDOWN:
+        {
+            for (int i = 0; i < Button::BUTTONS_COUNT; i++)
+            {
+                if (wParam == (WPARAM)Button::buttonValues[i])
+                {
+                    processEventButton(WINDOWDATA.input.keyBoard[i], true);
+                }
+            }
+        }
+        break;
+
+        case WM_SYSKEYUP:
+        case WM_KEYUP:
+        {
+            bool altWasDown = lParam & (1 << 29);
+
+            for (int i = 0; i < Button::BUTTONS_COUNT; i++)
+            {
+                if (wParam == (WPARAM)Button::buttonValues[i])
+                {
+                    processEventButton(WINDOWDATA.input.keyBoard[i], false);
+                    WINDOWDATA.input.keyBoard[i].altWasDown = altWasDown;
+                }
+            }
+
+            result = DefWindowProc(hwnd, msg, wParam, lParam);
+        }
+        break;
+        
+        case WM_SETFOCUS:
+            WINDOWDATA.input.focused = true;
+        break;
+
+        case WM_KILLFOCUS:
+            WINDOWDATA.input.focused = false;
+        break;
+
+        case WM_DESTROY:
+            KillTimer(hwnd, 1); // stop timer
+            PostQuitMessage(0);
+            WINDOWDATA.running =  false;
+            return 0;
+        
+        default:
+            result = DefWindowProc(hwnd, msg, wParam, lParam);
+        break;
+    }
+
+    return result;
+}
+
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
+{
+    LASTTIME = std::chrono::high_resolution_clock::now();
+    LASTTIME_FRAME = LASTTIME;
+    
+    //AllocConsole();
+    //freopen("CONOUT$", "w", stdout);
+    FRAMECOUNT = 60; //first second
+    
+    
+    bitmapInfo.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bitmapInfo.bmiHeader.biWidth       = WIDTH;
+    bitmapInfo.bmiHeader.biHeight      = -HEIGHT; // top-down
+    bitmapInfo.bmiHeader.biPlanes      = 1;
+    bitmapInfo.bmiHeader.biBitCount    = 32;
+    bitmapInfo.bmiHeader.biCompression = BI_RGB;
+    
+    WINDOWBUFFER.setH(HEIGHT);
+    WINDOWBUFFER.setW(WIDTH);
+    WINDOWBUFFER.colour_buffer = (uint32_t*)VirtualAlloc(
+        0,
+        WIDTH * HEIGHT * sizeof(uint32_t),
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_READWRITE
+    );
+    
+    WINDOWBUFFER.z_buffer = (double*)VirtualAlloc(
+        0,
+        WIDTH * HEIGHT * sizeof(double),
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_READWRITE
+    );
+    
+    WINDOWBUFFER.transparency_buffer = (transparency_pixel*)VirtualAlloc(
+        0,
+        WIDTH * HEIGHT * sizeof(transparency_pixel),
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_READWRITE
+    );
+    
+    
+    const char CLASS_NAME[] = "Desktop City Game";
+    const char WINDOW_NAME[] = "Desktop City Game";
+
+    WNDCLASSA wc = {};
+    wc.lpfnWndProc   = WindowProc;
+    wc.hInstance     = hInstance;
+    wc.lpszClassName = CLASS_NAME;
+    wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+
+    auto regResult = RegisterClassA(&wc);
+    if (!regResult) {
+        DWORD err = GetLastError();
+        char buf[256];
+        sprintf(buf, "RegisterClass failed: %lu", err);
+        MessageBoxA(NULL, buf, "Error", MB_OK);
+        return 0;
+    }
+
+    HWND hwnd = CreateWindowExA(
+        0,
+        CLASS_NAME,
+        WINDOW_NAME,
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT,
+        WIDTH, HEIGHT,
+        nullptr,
+        nullptr,
+        hInstance,
+        nullptr
+    );
+    
+    if (!hwnd) {
+        DWORD err = GetLastError();
+        char buf[256];
+        sprintf(buf, "CreateWindowEx failed: %lu", err);
+        MessageBoxA(NULL, buf, "Error", MB_OK);
+        return 0;
+    }
+
+    ShowWindow(hwnd, nCmdShow);
+
+    MSG msg;
+    while (GetMessage(&msg, nullptr, 0, 0))
+    {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+
+    return 0;
+}
+
+
+
+
+//-----------------
+// I/O
+//-----------------
+
+
+void poll_events()
+{
+    MSG msg;
+
+    while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
+    {
+        if (msg.message == WM_QUIT) {
+            WINDOWDATA.running = false;
+        }
+
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+}
+
+
+namespace Graphics {
+
+    bool init();
+
+    void poll_events();
+
+    bool should_close();
+
+    const Input& get_input();
+
+    double delta_time();
+
+    void begin_frame();
+
+    void present();
+
+    void shutdown();
+
+}

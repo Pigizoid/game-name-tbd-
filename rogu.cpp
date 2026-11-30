@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <iostream>
+#include <vector>
+#include <cmath>
 
 //NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32
 
@@ -39,6 +41,9 @@ Graphics::Mesh cube_mesh = {
 std::array<Graphics::Mesh, 8> benchmark_cube_meshes;
 
 Graphics::RenderList benchmark_render_list;
+std::vector<Graphics::InstanceId> benchmark_instance_ids;
+std::vector<Graphics::Transform> benchmark_base_transforms;
+double benchmark_animation_time = 0.0;
 
 void build_benchmark_scene()
 {
@@ -70,7 +75,9 @@ void build_benchmark_scene()
                 };
                 const size_t colour_index =
                     static_cast<size_t>((x + y + depth) % benchmark_cube_meshes.size());
-                benchmark_render_list.submit(benchmark_cube_meshes[colour_index], transform);
+                benchmark_instance_ids.push_back(
+                    benchmark_render_list.submit(benchmark_cube_meshes[colour_index], transform));
+                benchmark_base_transforms.push_back(transform);
             }
         }
     }
@@ -100,6 +107,21 @@ void update_game()
     // Enemy AI
     // Player updates
     // Game rules
+
+    benchmark_animation_time += Graphics::delta_time();
+    for (size_t i = 0; i < benchmark_instance_ids.size(); ++i) {
+        // Mixed-scene benchmark: only one in ten instances is dynamic.
+        if ((i % 10) != 0) {
+            continue;
+        }
+        const double phase = static_cast<double>(i % 97) * 0.071;
+        Graphics::Transform transform = benchmark_base_transforms[i];
+        transform.position.x += 0.12 * std::sin(benchmark_animation_time * 0.7 + phase);
+        transform.position.y += 0.08 * std::cos(benchmark_animation_time * 0.9 + phase * 1.3);
+        transform.rotation.y = benchmark_animation_time * 0.18 + phase * 0.05;
+        transform.rotation.x = 0.04 * std::sin(benchmark_animation_time * 0.5 + phase);
+        benchmark_render_list.set_transform(benchmark_instance_ids[i], transform);
+    }
 }
 
 

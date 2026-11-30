@@ -46,6 +46,7 @@ namespace Graphics {
     struct RenderItem {
         const Mesh* mesh = nullptr;
         Transform transform;
+        uint64_t revision = 0;
     };
 
     using InstanceId = uint64_t;
@@ -57,6 +58,7 @@ namespace Graphics {
         bool set_position(InstanceId instance, Vec3 position);
         bool set_rotation(InstanceId instance, Vec3 rotation);
         bool set_scale(InstanceId instance, Vec3 scale);
+        bool set_transform(InstanceId instance, const Transform& transform);
 
     private:
         friend void render(const RenderList& render_list);

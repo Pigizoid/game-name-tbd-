@@ -1447,6 +1447,7 @@ struct Camera3D{
     
 };
 Camera3D CAMERA3D;
+uint64_t camera_projection_revision = 0;
 
 
 Vec3 worldToCameraMatrix(
@@ -2076,6 +2077,8 @@ struct Triangle3D{
     
     rastered_Tri rastered_tris[5];
     int rstr_count;
+    uint64_t prepared_world_revision = UINT64_MAX;
+    uint64_t prepared_camera_revision = UINT64_MAX;
     
     int clust_dist = 2;
     
@@ -2417,6 +2420,7 @@ struct Mesh3D{
     double screen_radius;
     
     int clust_dist = 2;
+    uint64_t world_revision = 0;
     
     //canonical radius of the 1 x 1 cube is 0.0707107
     
@@ -3387,7 +3391,12 @@ int renderScene(){
                         Triangle3D* tri = &triangles[curr_index];
                         tri->ID = curr_index;
                         
-                        tri->load_render();
+                        if (tri->prepared_world_revision != mesh->world_revision ||
+                            tri->prepared_camera_revision != camera_projection_revision) {
+                            tri->load_render();
+                            tri->prepared_world_revision = mesh->world_revision;
+                            tri->prepared_camera_revision = camera_projection_revision;
+                        }
                         if (tri->visible) {
                             if (tri->is_point_cluster){  //potentially convert into a point if small enough
                                 local_point_clusters.push_back(curr_index);
@@ -4048,7 +4057,7 @@ namespace Graphics {
 
     InstanceId RenderList::submit(const Mesh& mesh, const Transform& transform)
     {
-        items.push_back({&mesh, transform});
+        items.push_back({&mesh, transform, 0});
         ++revision;
         return static_cast<InstanceId>(items.size() - 1);
     }
@@ -4059,7 +4068,7 @@ namespace Graphics {
             return false;
         }
         items[instance].transform.position = position;
-        ++revision;
+        ++items[instance].revision;
         return true;
     }
 
@@ -4069,7 +4078,7 @@ namespace Graphics {
             return false;
         }
         items[instance].transform.rotation = rotation;
-        ++revision;
+        ++items[instance].revision;
         return true;
     }
 
@@ -4079,7 +4088,17 @@ namespace Graphics {
             return false;
         }
         items[instance].transform.scale = scale;
-        ++revision;
+        ++items[instance].revision;
+        return true;
+    }
+
+    bool RenderList::set_transform(InstanceId instance, const Transform& transform)
+    {
+        if (instance >= items.size()) {
+            return false;
+        }
+        items[instance].transform = transform;
+        ++items[instance].revision;
         return true;
     }
 
@@ -4152,12 +4171,17 @@ namespace Graphics {
         static const RenderList* cached_render_list = nullptr;
         static uint64_t cached_render_list_revision = UINT64_MAX;
         static std::vector<uint64_t> cached_mesh_revisions;
+        static std::vector<uint64_t> cached_item_revisions;
+        static std::vector<int> cached_mesh_indices;
+        static std::vector<size_t> dirty_items;
 
         bool rebuild_scene = cached_render_list != &render_list ||
                              cached_render_list_revision != render_list.revision ||
-                             cached_mesh_revisions.size() != render_list.items.size();
+                             cached_mesh_revisions.size() != render_list.items.size() ||
+                             cached_item_revisions.size() != render_list.items.size();
 
         if (!rebuild_scene) {
+            dirty_items.clear();
             for (size_t i = 0; i < render_list.items.size(); ++i) {
                 const RenderItem& item = render_list.items[i];
                 const uint64_t mesh_revision = item.mesh != nullptr
@@ -4167,6 +4191,9 @@ namespace Graphics {
                     rebuild_scene = true;
                     break;
                 }
+                if (cached_item_revisions[i] != item.revision) {
+                    dirty_items.push_back(i);
+                }
             }
         }
 
@@ -4174,7 +4201,11 @@ namespace Graphics {
             ::triangles.clear();
             ::meshes.clear();
             cached_mesh_revisions.clear();
+            cached_item_revisions.clear();
+            cached_mesh_indices.clear();
             cached_mesh_revisions.reserve(render_list.items.size());
+            cached_item_revisions.reserve(render_list.items.size());
+            cached_mesh_indices.reserve(render_list.items.size());
 
             size_t triangle_capacity = 0;
             for (const RenderItem& item : render_list.items) {
@@ -4188,11 +4219,14 @@ namespace Graphics {
             for (const RenderItem& item : render_list.items) {
                 if (item.mesh == nullptr) {
                     cached_mesh_revisions.push_back(UINT64_MAX);
+                    cached_item_revisions.push_back(item.revision);
+                    cached_mesh_indices.push_back(-1);
                     continue;
                 }
 
                 const Mesh& mesh = *item.mesh;
                 cached_mesh_revisions.push_back(mesh.revision);
+                cached_item_revisions.push_back(item.revision);
                 CachedMesh& cached = mesh_cache[&mesh];
 
             if (cached.revision != mesh.revision) {
@@ -4254,12 +4288,84 @@ namespace Graphics {
 
                 const int triangle_count = static_cast<int>(::triangles.size()) - first_triangle;
                 if (triangle_count > 0) {
+                    cached_mesh_indices.push_back(static_cast<int>(::meshes.size()));
                     ::create_mesh("render_list_mesh", triangle_count);
+                } else {
+                    cached_mesh_indices.push_back(-1);
                 }
             }
 
             cached_render_list = &render_list;
             cached_render_list_revision = render_list.revision;
+            ++::mesh_scene_generation;
+        } else if (!dirty_items.empty()) {
+            auto apply_transform = [](Triangle3D& triangle, const Transform& transform) {
+                Quaternion rotation = Quaternion::identity();
+                rotation = fromAxisAngle({1, 0, 0}, transform.rotation.x) * rotation;
+                rotation = fromAxisAngle({0, 1, 0}, transform.rotation.y) * rotation;
+                rotation = fromAxisAngle({0, 0, 1}, transform.rotation.z) * rotation;
+                rotation = rotation.normalized();
+
+                Point3D* points[] = {&triangle.point1, &triangle.point2, &triangle.point3};
+                for (Point3D* point : points) {
+                    const ::Vec3 local{
+                        point->x * transform.scale.x,
+                        point->y * transform.scale.y,
+                        point->z * transform.scale.z};
+                    const ::Vec3 rotated = rotateVec(rotation, local);
+                    point->x = rotated.x + transform.position.x;
+                    point->y = rotated.y + transform.position.y;
+                    point->z = rotated.z + transform.position.z;
+                }
+            };
+
+            for (size_t item_index : dirty_items) {
+                const RenderItem& item = render_list.items[item_index];
+                const int mesh_index = cached_mesh_indices[item_index];
+                if (item.mesh == nullptr || mesh_index < 0) {
+                    continue;
+                }
+
+                const CachedMesh& cached = mesh_cache[item.mesh];
+                Mesh3D& mesh = ::meshes[mesh_index];
+                for (size_t local_index = 0; local_index < cached.triangles.size(); ++local_index) {
+                    Triangle3D& triangle = ::triangles[mesh.start_index + static_cast<int>(local_index)];
+                    triangle = cached.triangles[local_index];
+                    apply_transform(triangle, item.transform);
+                }
+
+                double centre_x = 0.0;
+                double centre_y = 0.0;
+                double centre_z = 0.0;
+                const int vertex_count = static_cast<int>(cached.triangles.size() * 3);
+                for (int triangle_index = mesh.start_index;
+                     triangle_index <= mesh.end_index; ++triangle_index) {
+                    const Triangle3D& triangle = ::triangles[triangle_index];
+                    centre_x += triangle.point1.x + triangle.point2.x + triangle.point3.x;
+                    centre_y += triangle.point1.y + triangle.point2.y + triangle.point3.y;
+                    centre_z += triangle.point1.z + triangle.point2.z + triangle.point3.z;
+                }
+                mesh.centre_position = {
+                    centre_x / vertex_count,
+                    centre_y / vertex_count,
+                    centre_z / vertex_count};
+                mesh.furthest_point_radius = 0.0;
+                for (int triangle_index = mesh.start_index;
+                     triangle_index <= mesh.end_index; ++triangle_index) {
+                    const Triangle3D& triangle = ::triangles[triangle_index];
+                    const ::Vec3 points[] = {
+                        {triangle.point1.x, triangle.point1.y, triangle.point1.z},
+                        {triangle.point2.x, triangle.point2.y, triangle.point2.z},
+                        {triangle.point3.x, triangle.point3.y, triangle.point3.z}};
+                    for (const ::Vec3& point : points) {
+                        mesh.furthest_point_radius = std::max(
+                            mesh.furthest_point_radius,
+                            Vec3distance_circle(mesh.centre_position, point));
+                    }
+                }
+                ++mesh.world_revision;
+                cached_item_revisions[item_index] = item.revision;
+            }
             ++::mesh_scene_generation;
         }
 

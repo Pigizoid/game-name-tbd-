@@ -36,10 +36,22 @@ Graphics::Mesh cube_mesh = {
     }
 };
 
+std::array<Graphics::Mesh, 8> benchmark_cube_meshes;
+
 Graphics::RenderList benchmark_render_list;
 
 void build_benchmark_scene()
 {
+    const std::array<Graphics::Colour, 8> colours = {{
+        {255, 64, 64}, {64, 255, 64}, {64, 128, 255}, {255, 220, 64},
+        {220, 64, 255}, {64, 240, 220}, {255, 128, 64}, {190, 190, 190}
+    }};
+
+    for (size_t i = 0; i < benchmark_cube_meshes.size(); ++i) {
+        benchmark_cube_meshes[i] = cube_mesh;
+        benchmark_cube_meshes[i].colour = colours[i];
+    }
+
     // 50 x 20 cubes across each of 20 depth layers = 20,000 instances.
     // The increasing depth gives the renderer a chance to collapse distant
     // geometry into point clusters.
@@ -56,7 +68,9 @@ void build_benchmark_scene()
                     (y - (cubes_y - 1) * 0.5) * 2.5,
                     8.0 + depth * 4.0
                 };
-                benchmark_render_list.submit(cube_mesh, transform);
+                const size_t colour_index =
+                    static_cast<size_t>((x + y + depth) % benchmark_cube_meshes.size());
+                benchmark_render_list.submit(benchmark_cube_meshes[colour_index], transform);
             }
         }
     }
@@ -145,10 +159,10 @@ int main()
 
         double timing_elapsed = std::chrono::duration<double>(after_present - timing_start).count();
         if (timing_elapsed >= 1.0) {
-            std::cout << "timing: frames=" << timing_frames
-                      << " poll=" << poll_total_ms / timing_frames << " ms"
-                      << " render=" << render_total_ms / timing_frames << " ms"
-                      << " present=" << present_total_ms / timing_frames << " ms\n";
+            // std::cout << "timing: frames=" << timing_frames
+            //           << " poll=" << poll_total_ms / timing_frames << " ms"
+            //           << " render=" << render_total_ms / timing_frames << " ms"
+            //           << " present=" << present_total_ms / timing_frames << " ms\n";
             timing_start = after_present;
             poll_total_ms = 0.0;
             render_total_ms = 0.0;

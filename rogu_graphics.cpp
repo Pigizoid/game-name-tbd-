@@ -27,9 +27,20 @@
 
 
 #include <cassert>
+
+#define ENABLE_RASTER_PROFILING 0
 double PI = 3.141592654;
 
 const unsigned int THREAD_COUNT = std::max(1u, std::thread::hardware_concurrency()); //to prevent 0 threads
+
+struct RasterCounters {
+    bool active = false;
+    uint64_t span_pixels = 0;
+    uint64_t depth_tests = 0;
+    uint64_t depth_passes = 0;
+};
+
+RasterCounters RASTER_COUNTERS;
 
 class ThreadPool { 
 public:
@@ -370,6 +381,42 @@ void get_lines(std::vector<int> &x_positions1, std::vector<int> &x_positions2, s
     }
 }
 
+template <typename ScanlineFn>
+void for_each_scanline(
+    double dm1, double dm2, double dm3,
+    int starting_y, int starting_x,
+    int intermediate_y, int intermediate_x,
+    int ending_y, int ending_x,
+    bool cross,
+    ScanlineFn&& scanline)
+{
+    double x_pos1 = starting_x;
+    double x_pos2 = starting_x;
+
+    for (int y = starting_y; y < intermediate_y; ++y) {
+        int x1 = static_cast<int>(x_pos1);
+        int x2 = static_cast<int>(x_pos2);
+        if (cross) {
+            std::swap(x1, x2);
+        }
+        scanline(y, x1, x2);
+        x_pos1 += dm1;
+        x_pos2 += dm2;
+    }
+
+    x_pos2 = intermediate_x;
+    for (int y = intermediate_y; y < ending_y; ++y) {
+        int x1 = static_cast<int>(x_pos1);
+        int x2 = static_cast<int>(x_pos2);
+        if (cross) {
+            std::swap(x1, x2);
+        }
+        scanline(y, x1, x2);
+        x_pos1 += dm1;
+        x_pos2 += dm3;
+    }
+}
+
 
 
 
@@ -422,7 +469,18 @@ struct WindowBuffer{
     }
     
     inline bool depthPass(int idx, double z_distance){
-        return (z_distance >= z_buffer[idx]);
+#if ENABLE_RASTER_PROFILING
+        if (RASTER_COUNTERS.active) {
+            ++RASTER_COUNTERS.depth_tests;
+        }
+#endif
+        const bool passed = z_distance >= z_buffer[idx];
+#if ENABLE_RASTER_PROFILING
+        if (RASTER_COUNTERS.active && passed) {
+            ++RASTER_COUNTERS.depth_passes;
+        }
+#endif
+        return passed;
     }
     
     void initialise_transparency() { //run every frame
@@ -806,11 +864,6 @@ struct WindowBuffer{
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
     {
-        std::vector<int> xs1;
-        std::vector<int> xs2;
-        std::vector<int> ys;
-        get_lines(xs1,xs2,ys, dm1, dm2, dm3, starting_y, starting_x, intermediate_y, intermediate_x, ending_y, ending_x, cross);
-        
         double bycy = (B.y-C.y);
         double aycy = (A.y-C.y);
         double axcx = (A.x-C.x);
@@ -848,17 +901,28 @@ struct WindowBuffer{
         double green_xchange = part1*(g1 - g3) + part3*(g2 - g3);
         double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
         
-        for (int id = 0; id < (int)ys.size(); id++)
+        for_each_scanline(dm1, dm2, dm3,
+            starting_y, starting_x,
+            intermediate_y, intermediate_x,
+            ending_y, ending_x,
+            cross,
+            [&](int y, int xStart, int xEnd)
         {
-            int y = ys[id];
             int screenY = h2 - y;
             if ((screenY<0)||(screenY>=WIDTH)){
-                continue;
+                return;
             }
             int ypos = screenY * w;
 
-            int xStart = xs1[id];
-            int xEnd   = xs2[id];
+#if ENABLE_RASTER_PROFILING
+            if (RASTER_COUNTERS.active) {
+                const int clipped_start = std::max(0, xStart);
+                const int clipped_end = std::min(WIDTH, xEnd);
+                if (clipped_end > clipped_start) {
+                    RASTER_COUNTERS.span_pixels += clipped_end - clipped_start;
+                }
+            }
+#endif
             
             
             int part2B = part2*(y-C.y);
@@ -870,14 +934,8 @@ struct WindowBuffer{
             double u3partdir = (1-part1dir-part3dir);
             
             double redstart = part1dir*r1 + part3dir*r2 + u3partdir*r3;
-            int red = redstart;
-            
             double bluestart = part1dir*b1 + part3dir*b2 + u3partdir*b3;
-            int blue = bluestart;
-            
             double greenstart = part1dir*g1 + part3dir*g2 + u3partdir*g3;
-            int green = greenstart;
-            
             double zstart = part1dir*A.z + part3dir*B.z + u3partdir*C.z;
             double z = zstart;
             int idx;
@@ -894,13 +952,13 @@ struct WindowBuffer{
                 if (x>=WIDTH){
                     break;
                 };
-                red = redstart;
-                blue = bluestart;
-                green = greenstart;
                 z = zstart;
                 idx = ypos + x;
                 if (depthPass(idx, z))
                 {
+                    const int red = static_cast<int>(redstart);
+                    const int blue = static_cast<int>(bluestart);
+                    const int green = static_cast<int>(greenstart);
                     z_buffer[idx] = z;
                     colour_buffer[idx] = 
                         (uint32_t(blue)) |
@@ -908,7 +966,7 @@ struct WindowBuffer{
                         (uint32_t(red) << 16);
                 }
             }
-        }
+        });
     }
     
     
@@ -922,9 +980,12 @@ struct WindowBuffer{
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
     {
-        std::vector<int> xs1;
-        std::vector<int> xs2;
-        std::vector<int> ys;
+        static thread_local std::vector<int> xs1;
+        static thread_local std::vector<int> xs2;
+        static thread_local std::vector<int> ys;
+        xs1.clear();
+        xs2.clear();
+        ys.clear();
         get_lines(xs1,xs2,ys, dm1, dm2, dm3, starting_y, starting_x, intermediate_y, intermediate_x, ending_y, ending_x, cross);
         
         double bycy = (B.y-C.y);
@@ -1043,9 +1104,12 @@ struct WindowBuffer{
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
     {
-        std::vector<int> xs1;
-        std::vector<int> xs2;
-        std::vector<int> ys;
+        static thread_local std::vector<int> xs1;
+        static thread_local std::vector<int> xs2;
+        static thread_local std::vector<int> ys;
+        xs1.clear();
+        xs2.clear();
+        ys.clear();
         get_lines(xs1,xs2,ys, dm1, dm2, dm3, starting_y, starting_x, intermediate_y, intermediate_x, ending_y, ending_x, cross);
         
         double bycy = (B.y-C.y);
@@ -3029,6 +3093,11 @@ struct RenderProfile {
     uint64_t point_clusters = 0;
     uint64_t visible_lines = 0;
     uint64_t visible_points = 0;
+    uint64_t raster_triangles = 0;
+    uint64_t raster_subtriangles = 0;
+    uint64_t raster_span_pixels = 0;
+    uint64_t raster_depth_tests = 0;
+    uint64_t raster_depth_passes = 0;
     std::chrono::steady_clock::time_point report_start = std::chrono::steady_clock::now();
 };
 
@@ -3057,18 +3126,14 @@ void report_render_profile(uint64_t visible_meshes,
 
     const double frame_count = static_cast<double>(RENDER_PROFILE.frames);
     std::cout << std::fixed << std::setprecision(2)
-              << "profile: frames=" << RENDER_PROFILE.frames;
-    for (int i = 0; i < RenderProfile::STAGE_COUNT; ++i) {
-        std::cout << " " << RENDER_PROFILE.stage_names[i] << "="
-                  << RENDER_PROFILE.stage_ms[i] / frame_count << " ms";
-    }
-    std::cout << " | meshes=" << RENDER_PROFILE.total_meshes / frame_count
-              << " visible_meshes=" << RENDER_PROFILE.visible_meshes / frame_count
-              << " triangles=" << RENDER_PROFILE.total_triangles / frame_count
-              << " visible_triangles=" << RENDER_PROFILE.visible_triangles / frame_count
-              << " point_clusters=" << RENDER_PROFILE.point_clusters / frame_count
-              << " lines=" << RENDER_PROFILE.visible_lines / frame_count
-              << " points=" << RENDER_PROFILE.visible_points / frame_count
+              << "raster: frames=" << RENDER_PROFILE.frames
+              << " setup=" << RENDER_PROFILE.stage_ms[0] / frame_count << " ms"
+              << " draw=" << RENDER_PROFILE.stage_ms[1] / frame_count << " ms"
+              << " triangles=" << RENDER_PROFILE.raster_triangles / frame_count
+              << " subtriangles=" << RENDER_PROFILE.raster_subtriangles / frame_count
+              << " span_pixels=" << RENDER_PROFILE.raster_span_pixels / frame_count
+              << " depth_tests=" << RENDER_PROFILE.raster_depth_tests / frame_count
+              << " writes=" << RENDER_PROFILE.raster_depth_passes / frame_count
               << "\n";
 
     RENDER_PROFILE = RenderProfile{};
@@ -3197,6 +3262,10 @@ int renderScene(){
     
     
     int number_of_triangles = 0;
+    uint64_t raster_subtriangles = 0;
+#if ENABLE_RASTER_PROFILING
+    RASTER_COUNTERS.active = true;
+#endif
     
     for (int m = 0; m < int(THREAD_COUNT); ++m) {
         for (int tri_ID : visiblePerThread_triangle_indexes[m]) {
@@ -3204,6 +3273,7 @@ int renderScene(){
              if (tri.visible){
                 if (tri.get_transparency()){
                     number_of_triangles++;
+                    raster_subtriangles += tri.rstr_count;
                     tri.render();
                 }else{
                     transparent_tris_indexes.push_back(tri.ID); //ID always matches position in list
@@ -3211,6 +3281,17 @@ int renderScene(){
             }
         }
     }
+#if ENABLE_RASTER_PROFILING
+    RASTER_COUNTERS.active = false;
+    RENDER_PROFILE.raster_triangles += number_of_triangles;
+    RENDER_PROFILE.raster_subtriangles += raster_subtriangles;
+    RENDER_PROFILE.raster_span_pixels += RASTER_COUNTERS.span_pixels;
+    RENDER_PROFILE.raster_depth_tests += RASTER_COUNTERS.depth_tests;
+    RENDER_PROFILE.raster_depth_passes += RASTER_COUNTERS.depth_passes;
+    RASTER_COUNTERS.span_pixels = 0;
+    RASTER_COUNTERS.depth_tests = 0;
+    RASTER_COUNTERS.depth_passes = 0;
+#endif
     record_profile_stage(1);
     
     
@@ -3458,6 +3539,7 @@ int renderScene(){
     }
 
     record_profile_stage(5);
+#if ENABLE_RASTER_PROFILING
     report_render_profile(
         meshes.size() - temp_mesh_points.size(),
         visiblePerThread_triangle_indexes.size() == 0
@@ -3473,6 +3555,7 @@ int renderScene(){
         number_of_lines,
         number_of_points
     );
+#endif
     
     
     

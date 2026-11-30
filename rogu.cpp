@@ -1,5 +1,10 @@
 #include "rogu_graphics.h"
 
+#include <chrono>
+#include <iostream>
+
+//NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32
+
 // -------------------------
 // GAME STATE
 // -------------------------
@@ -81,10 +86,18 @@ int main()
     }
 
     bool running = true;
+    using Clock = std::chrono::high_resolution_clock;
+    auto timing_start = Clock::now();
+    double poll_total_ms = 0.0;
+    double render_total_ms = 0.0;
+    double present_total_ms = 0.0;
+    int timing_frames = 0;
 
     while (running)
     {
+        auto frame_start = Clock::now();
         Graphics::poll_events();
+        auto after_poll = Clock::now();
 
         if (Graphics::should_close()) {
             running = false;
@@ -98,8 +111,28 @@ int main()
         Graphics::begin_frame();
 
         render_game();
+        auto after_render = Clock::now();
 
         Graphics::present();
+        auto after_present = Clock::now();
+
+        poll_total_ms += std::chrono::duration<double, std::milli>(after_poll - frame_start).count();
+        render_total_ms += std::chrono::duration<double, std::milli>(after_render - after_poll).count();
+        present_total_ms += std::chrono::duration<double, std::milli>(after_present - after_render).count();
+        ++timing_frames;
+
+        double timing_elapsed = std::chrono::duration<double>(after_present - timing_start).count();
+        if (timing_elapsed >= 1.0) {
+            std::cout << "timing: frames=" << timing_frames
+                      << " poll=" << poll_total_ms / timing_frames << " ms"
+                      << " render=" << render_total_ms / timing_frames << " ms"
+                      << " present=" << present_total_ms / timing_frames << " ms\n";
+            timing_start = after_present;
+            poll_total_ms = 0.0;
+            render_total_ms = 0.0;
+            present_total_ms = 0.0;
+            timing_frames = 0;
+        }
     }
 
     Graphics::shutdown();

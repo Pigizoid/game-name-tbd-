@@ -3417,7 +3417,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_TIMER: //every frame do ...
         {
             getDelta();
-            countFrame();
             
             InvalidateRect(hwnd, nullptr, FALSE); //mark screen as available to draw
             
@@ -3846,6 +3845,8 @@ namespace Graphics {
     void present()
     {
         if (GRAPHICS_WINDOW != nullptr) {
+            // Count completed render/present cycles, not WM_TIMER messages.
+            countFrame();
             InvalidateRect(GRAPHICS_WINDOW, nullptr, FALSE);
             UpdateWindow(GRAPHICS_WINDOW);
         }

@@ -28,7 +28,9 @@
 
 #include <cassert>
 
+#ifndef ENABLE_RASTER_PROFILING
 #define ENABLE_RASTER_PROFILING 0
+#endif
 double PI = 3.141592654;
 
 const unsigned int THREAD_COUNT = std::max(1u, std::thread::hardware_concurrency()); //to prevent 0 threads
@@ -38,6 +40,9 @@ struct RasterCounters {
     uint64_t span_pixels = 0;
     uint64_t depth_tests = 0;
     uint64_t depth_passes = 0;
+#if ENABLE_RASTER_PROFILING
+    uint64_t triangle_area_buckets[5] = {};
+#endif
 };
 
 RasterCounters RASTER_COUNTERS;
@@ -853,7 +858,7 @@ struct WindowBuffer{
     
     
     //transparency_buffer[idx].calc_linear_streaming(red,green,blue,transparency,z);
-    
+
     void drawTriangle(
         double &dm1, double &dm2, double &dm3, 
         int &starting_y, int &starting_x, 
@@ -885,6 +890,7 @@ struct WindowBuffer{
         int r3 = (col3 >> 16) & 0xff;
         int g3 = (col3 >> 8) & 0xff;
         int b3 = col3  & 0xff;
+        const bool flat_colour = col1 == col2 && col1 == col3;
         
         double part1 = 0;
         if (det!=0){part1 = bycy/det;}
@@ -896,11 +902,24 @@ struct WindowBuffer{
         double part3B = cyay;
         int part4 = axcx;
         
-        double red_xchange = part1*(r1 - r3) + part3*(r2 - r3);
-        double blue_xchange = part1*(b1 - b3) + part3*(b2 - b3);
-        double green_xchange = part1*(g1 - g3) + part3*(g2 - g3);
+        double red_xchange = flat_colour ? 0.0 : part1*(r1 - r3) + part3*(r2 - r3);
+        double blue_xchange = flat_colour ? 0.0 : part1*(b1 - b3) + part3*(b2 - b3);
+        double green_xchange = flat_colour ? 0.0 : part1*(g1 - g3) + part3*(g2 - g3);
         double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
-        
+
+#if ENABLE_RASTER_PROFILING
+        if (RASTER_COUNTERS.active) {
+            const double area = std::abs(
+                (B.x - A.x) * (C.y - A.y) -
+                (B.y - A.y) * (C.x - A.x)) * 0.5;
+            const int area_bucket = area < 4.0 ? 0
+                : area < 16.0 ? 1
+                : area < 64.0 ? 2
+                : area < 256.0 ? 3 : 4;
+            ++RASTER_COUNTERS.triangle_area_buckets[area_bucket];
+        }
+#endif
+
         for_each_scanline(dm1, dm2, dm3,
             starting_y, starting_x,
             intermediate_y, intermediate_x,
@@ -933,18 +952,20 @@ struct WindowBuffer{
             double part3dir = (part3B*xpartB+part4B)/det;
             double u3partdir = (1-part1dir-part3dir);
             
-            double redstart = part1dir*r1 + part3dir*r2 + u3partdir*r3;
-            double bluestart = part1dir*b1 + part3dir*b2 + u3partdir*b3;
-            double greenstart = part1dir*g1 + part3dir*g2 + u3partdir*g3;
+            double redstart = flat_colour ? 0.0 : part1dir*r1 + part3dir*r2 + u3partdir*r3;
+            double bluestart = flat_colour ? 0.0 : part1dir*b1 + part3dir*b2 + u3partdir*b3;
+            double greenstart = flat_colour ? 0.0 : part1dir*g1 + part3dir*g2 + u3partdir*g3;
             double zstart = part1dir*A.z + part3dir*B.z + u3partdir*C.z;
             double z = zstart;
             int idx;
             for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
             {
                 
-                redstart+=red_xchange;
-                bluestart+=blue_xchange;
-                greenstart+=green_xchange;
+                if (!flat_colour) {
+                    redstart+=red_xchange;
+                    bluestart+=blue_xchange;
+                    greenstart+=green_xchange;
+                }
                 zstart+=z_xchange;
                 if (x<0){
                     continue;
@@ -956,20 +977,23 @@ struct WindowBuffer{
                 idx = ypos + x;
                 if (depthPass(idx, z))
                 {
-                    const int red = static_cast<int>(redstart);
-                    const int blue = static_cast<int>(bluestart);
-                    const int green = static_cast<int>(greenstart);
                     z_buffer[idx] = z;
-                    colour_buffer[idx] = 
-                        (uint32_t(blue)) |
-                        (uint32_t(green) << 8) |
-                        (uint32_t(red) << 16);
+                    if (flat_colour) {
+                        colour_buffer[idx] = col1;
+                    } else {
+                        const int red = static_cast<int>(redstart);
+                        const int blue = static_cast<int>(bluestart);
+                        const int green = static_cast<int>(greenstart);
+                        colour_buffer[idx] =
+                            (uint32_t(blue)) |
+                            (uint32_t(green) << 8) |
+                            (uint32_t(red) << 16);
+                    }
                 }
             }
         });
     }
-    
-    
+
     void drawTriangle_transparent(
         double &dm1, double &dm2, double &dm3, 
         int &starting_y, int &starting_x, 
@@ -2737,6 +2761,7 @@ struct Mesh3D{
     }
 };
 std::vector<Mesh3D> meshes;
+uint64_t mesh_scene_generation = 0;
 
 
 void print_meshes(){
@@ -3098,6 +3123,8 @@ struct RenderProfile {
     uint64_t raster_span_pixels = 0;
     uint64_t raster_depth_tests = 0;
     uint64_t raster_depth_passes = 0;
+    uint64_t grid_candidates = 0;
+    uint64_t area_buckets[5] = {};
     std::chrono::steady_clock::time_point report_start = std::chrono::steady_clock::now();
 };
 
@@ -3131,6 +3158,12 @@ void report_render_profile(uint64_t visible_meshes,
               << " draw=" << RENDER_PROFILE.stage_ms[1] / frame_count << " ms"
               << " triangles=" << RENDER_PROFILE.raster_triangles / frame_count
               << " subtriangles=" << RENDER_PROFILE.raster_subtriangles / frame_count
+              << " grid_candidates=" << RENDER_PROFILE.grid_candidates / frame_count
+              << " area_buckets=" << RENDER_PROFILE.area_buckets[0] / frame_count
+              << "/" << RENDER_PROFILE.area_buckets[1] / frame_count
+              << "/" << RENDER_PROFILE.area_buckets[2] / frame_count
+              << "/" << RENDER_PROFILE.area_buckets[3] / frame_count
+              << "/" << RENDER_PROFILE.area_buckets[4] / frame_count
               << " span_pixels=" << RENDER_PROFILE.raster_span_pixels / frame_count
               << " depth_tests=" << RENDER_PROFILE.raster_depth_tests / frame_count
               << " writes=" << RENDER_PROFILE.raster_depth_passes / frame_count
@@ -3139,6 +3172,128 @@ void report_render_profile(uint64_t visible_meshes,
     RENDER_PROFILE = RenderProfile{};
     RENDER_PROFILE.report_start = now;
 }
+
+struct MeshSpatialGrid {
+    static constexpr double CELL_SIZE = 4.0;
+
+    struct Cell {
+        int x = 0;
+        int y = 0;
+        int z = 0;
+        double radius = 0.0;
+        std::vector<int> mesh_ids;
+    };
+
+    uint64_t generation = UINT64_MAX;
+    std::unordered_map<uint64_t, size_t> cell_lookup;
+    std::vector<Cell> cells;
+
+    static int coordinate(double value)
+    {
+        return static_cast<int>(std::floor(value / CELL_SIZE));
+    }
+
+    static uint64_t key(int x, int y, int z)
+    {
+        // Bias signed cell coordinates into a stable 21-bit packed key.
+        constexpr uint64_t BIAS = 1u << 20;
+        return (static_cast<uint64_t>(x + BIAS) << 42) |
+               (static_cast<uint64_t>(y + BIAS) << 21) |
+               static_cast<uint64_t>(z + BIAS);
+    }
+
+    void rebuild()
+    {
+        cell_lookup.clear();
+        cells.clear();
+
+        for (int mesh_id = 0; mesh_id < static_cast<int>(meshes.size()); ++mesh_id) {
+            const Mesh3D& mesh = meshes[mesh_id];
+            const double radius = mesh.furthest_point_radius * mesh.scale;
+            const int min_x = coordinate(mesh.centre_position.x - radius);
+            const int max_x = coordinate(mesh.centre_position.x + radius);
+            const int min_y = coordinate(mesh.centre_position.y - radius);
+            const int max_y = coordinate(mesh.centre_position.y + radius);
+            const int min_z = coordinate(mesh.centre_position.z - radius);
+            const int max_z = coordinate(mesh.centre_position.z + radius);
+
+            for (int z = min_z; z <= max_z; ++z) {
+                for (int y = min_y; y <= max_y; ++y) {
+                    for (int x = min_x; x <= max_x; ++x) {
+                        const uint64_t cell_key = key(x, y, z);
+                        auto [it, inserted] = cell_lookup.emplace(cell_key, cells.size());
+                        if (inserted) {
+                            Cell cell;
+                            cell.x = x;
+                            cell.y = y;
+                            cell.z = z;
+                            const double half_diagonal = CELL_SIZE * std::sqrt(3.0) * 0.5;
+                            cell.radius = half_diagonal;
+                            cells.push_back(std::move(cell));
+                        }
+                        Cell& cell = cells[it->second];
+                        cell.radius = std::max(cell.radius,
+                            std::sqrt(3.0) * CELL_SIZE * 0.5 + radius);
+                        cell.mesh_ids.push_back(mesh_id);
+                    }
+                }
+            }
+        }
+
+        generation = mesh_scene_generation;
+    }
+
+    static bool sphere_may_be_visible(const Vec3& centre, double radius)
+    {
+        const Vec3 camera = worldToCameraMatrix(
+            centre, CAMERA3D.position, CAMERA3D.viewRot);
+
+        if (camera.z + radius <= CAMERA3D.nearPlane) {
+            return false;
+        }
+
+        const double depth = std::max(camera.z, CAMERA3D.nearPlane);
+        const double projected_radius =
+            radius * CAMERA3D.f * half_W / depth;
+        const double screen_x =
+            (camera.x * CAMERA3D.f / depth + 1.0) * half_W;
+        const double screen_y =
+            (camera.y * CAMERA3D.f / depth + 1.0) * half_H;
+
+        return !(screen_x + projected_radius < 0 ||
+                 screen_x - projected_radius >= WIDTH ||
+                 screen_y + projected_radius < 0 ||
+                 screen_y - projected_radius >= HEIGHT);
+    }
+
+    void collect_candidates(std::vector<int>& candidates)
+    {
+        if (generation != mesh_scene_generation) {
+            rebuild();
+        }
+
+        candidates.clear();
+        candidates.reserve(meshes.size());
+        std::vector<uint8_t> seen(meshes.size(), 0);
+
+        for (const Cell& cell : cells) {
+            const Vec3 centre{
+                (cell.x + 0.5) * CELL_SIZE,
+                (cell.y + 0.5) * CELL_SIZE,
+                (cell.z + 0.5) * CELL_SIZE};
+            if (!sphere_may_be_visible(centre, cell.radius)) {
+                continue;
+            }
+
+            for (int mesh_id : cell.mesh_ids) {
+                if (!seen[mesh_id]) {
+                    seen[mesh_id] = 1;
+                    candidates.push_back(mesh_id);
+                }
+            }
+        }
+    }
+};
 
 
 int renderScene(){
@@ -3177,12 +3332,18 @@ int renderScene(){
     static std::vector<Line3D> accumulate_merge_lines(THREAD_COUNT);
     static std::vector<std::vector<Point3D*>> visiblePerThread_points(THREAD_COUNT);
     static std::vector<int> transparent_points_indexes;
+    static std::vector<int> candidate_meshes;
+    static MeshSpatialGrid spatial_grid;
 
     temp_mesh_points.clear();
     temp_triangle_points.clear();
     transparent_tris_indexes.clear();
     transparent_point_clusters_indexes.clear();
     transparent_points_indexes.clear();
+    spatial_grid.collect_candidates(candidate_meshes);
+#if ENABLE_RASTER_PROFILING
+    RENDER_PROFILE.grid_candidates += candidate_meshes.size();
+#endif
     for (int t = 0; t < int(THREAD_COUNT); ++t) {
         invisiblePerThread_meshes[t].clear();
         visiblePerThread_triangle_points[t].clear();
@@ -3202,10 +3363,10 @@ int renderScene(){
     auto& scratch_merge_lines = accumulate_merge_lines;
     auto& scratch_points = visiblePerThread_points;
     
-    int chunkSizeMeshes = meshes.size() / THREAD_COUNT;
+    int chunkSizeMeshes = candidate_meshes.size() / THREAD_COUNT;
     for (int m = 0; m < int(THREAD_COUNT); ++m) { 
         int start = m * chunkSizeMeshes; 
-        int end = (m == int(THREAD_COUNT) - 1) ? meshes.size() : start + chunkSizeMeshes; 
+        int end = (m == int(THREAD_COUNT) - 1) ? candidate_meshes.size() : start + chunkSizeMeshes; 
         
         pool.enqueue([=, &scratch_invisible_meshes, &scratch_triangle_points, &scratch_triangle_indexes]() {
             std::vector<int>& local_invisible_meshes = scratch_invisible_meshes[m];
@@ -3214,7 +3375,8 @@ int renderScene(){
             std::vector<int>& local_indexes = scratch_triangle_indexes[m];
             
 
-            for (int i = start; i < end; ++i) {
+            for (int candidate = start; candidate < end; ++candidate) {
+                const int i = candidate_meshes[candidate];
                 Mesh3D* mesh = &meshes[i];
                 mesh->mesh_ID = i;
                 if (!mesh->is_mesh_radius_visible()) {
@@ -3288,9 +3450,14 @@ int renderScene(){
     RENDER_PROFILE.raster_span_pixels += RASTER_COUNTERS.span_pixels;
     RENDER_PROFILE.raster_depth_tests += RASTER_COUNTERS.depth_tests;
     RENDER_PROFILE.raster_depth_passes += RASTER_COUNTERS.depth_passes;
+    for (int i = 0; i < 5; ++i) {
+        RENDER_PROFILE.area_buckets[i] += RASTER_COUNTERS.triangle_area_buckets[i];
+    }
     RASTER_COUNTERS.span_pixels = 0;
     RASTER_COUNTERS.depth_tests = 0;
     RASTER_COUNTERS.depth_passes = 0;
+    std::fill(std::begin(RASTER_COUNTERS.triangle_area_buckets),
+              std::end(RASTER_COUNTERS.triangle_area_buckets), 0);
 #endif
     record_profile_stage(1);
     
@@ -4093,6 +4260,7 @@ namespace Graphics {
 
             cached_render_list = &render_list;
             cached_render_list_revision = render_list.revision;
+            ++::mesh_scene_generation;
         }
 
         ::renderScene();

@@ -29,14 +29,19 @@ Graphics::Mesh cube_mesh = {
         { 0.5,  0.5,  0.5}, {-0.5,  0.5,  0.5}
     },
     {
-        {0, 1, 2}, {0, 2, 3},
-        {4, 6, 5}, {4, 7, 6},
-        {0, 4, 5}, {0, 5, 1},
-        {3, 2, 6}, {3, 6, 7},
-        {1, 5, 6}, {1, 6, 2},
-        {0, 3, 7}, {0, 7, 4}
+        {0, 2, 1}, {0, 3, 2},
+        {4, 5, 6}, {4, 6, 7},
+        {0, 5, 4}, {0, 1, 5},
+        {3, 6, 2}, {3, 7, 6},
+        {1, 6, 5}, {1, 2, 6},
+        {0, 7, 3}, {0, 4, 7}
     }
 };
+
+Graphics::Mesh uv_test_mesh;
+Graphics::TextureId uv_test_texture = Graphics::InvalidTexture;
+Graphics::Mesh uv_seam_test_mesh;
+Graphics::TextureId uv_seam_test_texture = Graphics::InvalidTexture;
 
 std::array<Graphics::Mesh, 8> benchmark_cube_meshes;
 
@@ -56,6 +61,98 @@ void build_benchmark_scene()
         benchmark_cube_meshes[i] = cube_mesh;
         benchmark_cube_meshes[i].colour = colours[i];
     }
+
+    // A single foreground cube keeps UV inspection separate from the large
+    // flat-colour benchmark scene.
+    Graphics::Texture checker;
+    checker.width = 8;
+    checker.height = 8;
+    checker.rgba8.resize(64);
+    for (int y = 0; y < checker.height; ++y) {
+        for (int x = 0; x < checker.width; ++x) {
+            const bool even = ((x + y) & 1) == 0;
+            checker.rgba8[static_cast<size_t>(y * checker.width + x)] =
+                even ? 0xF5F5F5FFu : 0x183050FFu;
+        }
+    }
+    uv_test_texture = Graphics::create_texture(std::move(checker));
+
+    uv_test_mesh = cube_mesh;
+    uv_test_mesh.colour = {255, 255, 255, 1.0};
+    uv_test_mesh.uvs = {
+        {0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0},
+        {0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}
+    };
+    uv_test_mesh.material.texture = uv_test_texture;
+    uv_test_mesh.material.base_colour = uv_test_mesh.colour;
+    Graphics::Transform uv_test_transform;
+    uv_test_transform.position = {0.0, 0.0, 4.0};
+    uv_test_transform.scale = {1.5, 1.5, 1.5};
+    benchmark_render_list.submit(uv_test_mesh, uv_test_transform);
+
+    // A seam-correct version gives every cube face its own four UV corners.
+    // The original eight-position cube cannot represent those UV seams.
+    Graphics::Texture quadrant;
+    quadrant.width = 8;
+    quadrant.height = 8;
+    quadrant.rgba8.resize(64);
+    for (int y = 0; y < quadrant.height; ++y) {
+        for (int x = 0; x < quadrant.width; ++x) {
+            const bool right = x >= quadrant.width / 2;
+            const bool bottom = y >= quadrant.height / 2;
+            uint32_t colour = 0xFFFFFFFFu;
+            if (!right && !bottom) colour = 0xE83E3EFF;
+            if ( right && !bottom) colour = 0x3E7BE8FF;
+            if (!right &&  bottom) colour = 0x38B764FF;
+            if ( right &&  bottom) colour = 0xE8C23EFF;
+            quadrant.rgba8[static_cast<size_t>(y * quadrant.width + x)] = colour;
+        }
+    }
+    uv_seam_test_texture = Graphics::create_texture(std::move(quadrant));
+
+    uv_seam_test_mesh.colour = {255, 255, 255, 1.0};
+    uv_seam_test_mesh.material.texture = uv_seam_test_texture;
+    uv_seam_test_mesh.material.base_colour = uv_seam_test_mesh.colour;
+    const auto add_quad = [](Graphics::Mesh& mesh,
+                             const std::array<Graphics::Vec3, 4>& corners,
+                             bool reverse_winding) {
+        const int base = static_cast<int>(mesh.vertices.size());
+        mesh.vertices.insert(mesh.vertices.end(), corners.begin(), corners.end());
+        mesh.uvs.insert(mesh.uvs.end(), {
+            {0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}
+        });
+        if (reverse_winding) {
+            mesh.triangles.push_back({base, base + 2, base + 1});
+            mesh.triangles.push_back({base, base + 3, base + 2});
+        } else {
+            mesh.triangles.push_back({base, base + 1, base + 2});
+            mesh.triangles.push_back({base, base + 2, base + 3});
+        }
+    };
+
+    const std::array<Graphics::Vec3, 8> cube_corners = {{
+        {-0.5, -0.5, -0.5}, { 0.5, -0.5, -0.5},
+        { 0.5,  0.5, -0.5}, {-0.5,  0.5, -0.5},
+        {-0.5, -0.5,  0.5}, { 0.5, -0.5,  0.5},
+        { 0.5,  0.5,  0.5}, {-0.5,  0.5,  0.5}
+    }};
+    add_quad(uv_seam_test_mesh, {cube_corners[0], cube_corners[1], cube_corners[2], cube_corners[3]}, true);
+    add_quad(uv_seam_test_mesh, {cube_corners[4], cube_corners[5], cube_corners[6], cube_corners[7]}, false);
+    add_quad(uv_seam_test_mesh, {cube_corners[0], cube_corners[4], cube_corners[5], cube_corners[1]}, true);
+    add_quad(uv_seam_test_mesh, {cube_corners[3], cube_corners[2], cube_corners[6], cube_corners[7]}, true);
+    add_quad(uv_seam_test_mesh, {cube_corners[1], cube_corners[5], cube_corners[6], cube_corners[2]}, true);
+    add_quad(uv_seam_test_mesh, {cube_corners[0], cube_corners[3], cube_corners[7], cube_corners[4]}, true);
+
+    // Keep the original checker diagnostic, but use seam-correct geometry for
+    // it as well. Only the texture differs between the two test cubes.
+    uv_test_mesh = uv_seam_test_mesh;
+    uv_test_mesh.material.texture = uv_test_texture;
+    uv_test_mesh.material.base_colour = uv_test_mesh.colour;
+
+    Graphics::Transform uv_seam_transform;
+    uv_seam_transform.position = {3.0, 0.0, 4.0};
+    uv_seam_transform.scale = {1.5, 1.5, 1.5};
+    benchmark_render_list.submit(uv_seam_test_mesh, uv_seam_transform);
 
     // 50 x 20 cubes across each of 20 depth layers = 20,000 instances.
     // The increasing depth gives the renderer a chance to collapse distant
@@ -90,12 +187,46 @@ void build_benchmark_scene()
 
 void handle_inputs(const Graphics::Input& input)
 {
+    const double dt = Graphics::delta_time();
+    const double move_step = player.speed * dt;
+    const double rotate_step = 1.8 * dt;
+
     if (input.key_down(Graphics::Key::W)) {
-        player.z += player.speed * Graphics::delta_time();
+        Graphics::move_camera({0.0, 0.0, 1.0}, move_step);
+    }
+    if (input.key_down(Graphics::Key::S)) {
+        Graphics::move_camera({0.0, 0.0, -1.0}, move_step);
+    }
+    if (input.key_down(Graphics::Key::A)) {
+        Graphics::move_camera({-1.0, 0.0, 0.0}, move_step);
+    }
+    if (input.key_down(Graphics::Key::D)) {
+        Graphics::move_camera({1.0, 0.0, 0.0}, move_step);
+    }
+    if (input.key_down(Graphics::Key::Z)) {
+        Graphics::move_camera({0.0, 1.0, 0.0}, move_step);
+    }
+    if (input.key_down(Graphics::Key::X)) {
+        Graphics::move_camera({0.0, -1.0, 0.0}, move_step);
     }
 
-    if (input.key_down(Graphics::Key::S)) {
-        player.z -= player.speed * Graphics::delta_time();
+    if (input.key_down(Graphics::Key::U)) {
+        Graphics::rotate_camera({rotate_step, 0.0, 0.0});
+    }
+    if (input.key_down(Graphics::Key::J)) {
+        Graphics::rotate_camera({-rotate_step, 0.0, 0.0});
+    }
+    if (input.key_down(Graphics::Key::H)) {
+        Graphics::rotate_camera({0.0, -rotate_step, 0.0});
+    }
+    if (input.key_down(Graphics::Key::K)) {
+        Graphics::rotate_camera({0.0, rotate_step, 0.0});
+    }
+    if (input.key_down(Graphics::Key::Y)) {
+        Graphics::rotate_camera({0.0, 0.0, -rotate_step});
+    }
+    if (input.key_down(Graphics::Key::I)) {
+        Graphics::rotate_camera({0.0, 0.0, rotate_step});
     }
 }
 

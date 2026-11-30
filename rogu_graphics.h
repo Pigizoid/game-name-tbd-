@@ -13,6 +13,14 @@ namespace Graphics {
         A,
         S,
         D,
+        Z,
+        X,
+        U,
+        H,
+        J,
+        K,
+        Y,
+        I,
         Escape
     };
 
@@ -22,6 +30,11 @@ namespace Graphics {
         double z = 0.0;
     };
 
+    struct Vec2 {
+        double x = 0.0;
+        double y = 0.0;
+    };
+
     struct Colour {
         int r = 255;
         int g = 255;
@@ -29,11 +42,41 @@ namespace Graphics {
         double a = 1.0;
     };
 
+    using TextureId = uint64_t;
+    constexpr TextureId InvalidTexture = 0;
+
+    enum class BlendMode {
+        Opaque,
+        AlphaTest,
+        Blend
+    };
+
+    struct Material {
+        Colour base_colour;
+        TextureId texture = InvalidTexture;
+        BlendMode blend = BlendMode::Opaque;
+        bool depth_write = true;
+    };
+
+    // Texture storage is kept in renderer-native RGBA8 form. Loading and
+    // sampling are intentionally separate so platform image decoding can be
+    // added without changing mesh data.
+    struct Texture {
+        int width = 0;
+        int height = 0;
+        // Pixels are packed as 0xRRGGBBAA.
+        std::vector<uint32_t> rgba8;
+        uint64_t revision = 0;
+    };
+
     struct Mesh {
         std::vector<Vec3> vertices;
         std::vector<std::array<int, 3>> triangles;
         Colour colour;
         uint64_t revision = 0;
+        // Optional UVs indexed like vertices. Empty means flat-colour mesh.
+        std::vector<Vec2> uvs;
+        Material material;
     };
 
     struct Transform {
@@ -71,6 +114,11 @@ namespace Graphics {
     MeshId mesh_id(const Mesh& mesh);
     void mark_mesh_changed(Mesh& mesh);
 
+    TextureId create_texture(Texture texture);
+    bool destroy_texture(TextureId texture);
+    bool sample_texture(TextureId texture, double u, double v,
+                        uint32_t& rgb, double& alpha);
+
     struct Input {
         bool key_down(Key key) const;
 
@@ -85,6 +133,9 @@ namespace Graphics {
     bool should_close();
 
     const Input& get_input();
+
+    void move_camera(Vec3 local_direction, double distance);
+    void rotate_camera(Vec3 rotation_radians);
 
     double delta_time();
 

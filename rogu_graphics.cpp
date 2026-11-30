@@ -304,6 +304,11 @@ struct Vec2 {
     int B;
 };
 
+struct UV2 {
+    double u = 0.0;
+    double v = 0.0;
+};
+
 struct Vec3 {
     double x, y, z;
 };
@@ -994,6 +999,88 @@ struct WindowBuffer{
         });
     }
 
+    void drawTriangle_textured(
+        double &dm1, double &dm2, double &dm3,
+        int &starting_y, int &starting_x,
+        int &intermediate_y, int &intermediate_x,
+        int &ending_y, int &ending_x,
+        bool &cross,
+        Vec3 A, UV2 uvA,
+        Vec3 B, UV2 uvB,
+        Vec3 C, UV2 uvC,
+        Graphics::TextureId texture_id)
+    {
+        const double bycy = B.y - C.y;
+        const double aycy = A.y - C.y;
+        const double axcx = A.x - C.x;
+        const double bxcx = B.x - C.x;
+        const double cyay = -aycy;
+        const double cxbx = -bxcx;
+        const double det = axcx * bycy - bxcx * aycy;
+        if (det == 0.0) {
+            return;
+        }
+
+        const double part1 = bycy / det;
+        const double part1B = bycy;
+        const double part2 = cxbx;
+        const double part3 = cyay / det;
+        const double part3B = cyay;
+        const double part4 = axcx;
+        const double uozA = uvA.u * A.z;
+        const double vozA = uvA.v * A.z;
+        const double uozB = uvB.u * B.z;
+        const double vozB = uvB.v * B.z;
+        const double uozC = uvC.u * C.z;
+        const double vozC = uvC.v * C.z;
+        const double uoz_xchange = part1 * (uozA - uozC) + part3 * (uozB - uozC);
+        const double voz_xchange = part1 * (vozA - vozC) + part3 * (vozB - vozC);
+        const double z_xchange = part1 * (A.z - C.z) + part3 * (B.z - C.z);
+
+        for_each_scanline(dm1, dm2, dm3,
+            starting_y, starting_x,
+            intermediate_y, intermediate_x,
+            ending_y, ending_x,
+            cross,
+            [&](int y, int xStart, int xEnd)
+        {
+            const int screenY = h2 - y;
+            if (screenY < 0 || screenY >= HEIGHT) {
+                return;
+            }
+
+            const int part2B = static_cast<int>(part2 * (y - C.y));
+            const int part4B = static_cast<int>(part4 * (y - C.y));
+            const int xpartB = static_cast<int>(xStart - C.x);
+            const double baryA = (part1B * xpartB + part2B) / det;
+            const double baryB = (part3B * xpartB + part4B) / det;
+            const double baryC = 1.0 - baryA - baryB;
+            double uoz = baryA * uozA + baryB * uozB + baryC * uozC;
+            double voz = baryA * vozA + baryB * vozB + baryC * vozC;
+            double z = baryA * A.z + baryB * B.z + baryC * C.z;
+            const double uoz_step = uoz_xchange;
+            const double voz_step = voz_xchange;
+            const double z_step = z_xchange;
+            const int row = screenY * w;
+
+            for (int x = xStart; x < xEnd; ++x) {
+                if (x >= 0 && x < WIDTH && z > 0.0) {
+                    const double inv_z = 1.0 / z;
+                    uint32_t rgb = 0;
+                    double alpha = 1.0;
+                    if (Graphics::sample_texture(texture_id, uoz * inv_z, voz * inv_z, rgb, alpha) &&
+                        depthPass(row + x, z)) {
+                        colour_buffer[row + x] = rgb;
+                        z_buffer[row + x] = z;
+                    }
+                }
+                uoz += uoz_step;
+                voz += voz_step;
+                z += z_step;
+            }
+        });
+    }
+
     void drawTriangle_transparent(
         double &dm1, double &dm2, double &dm3, 
         int &starting_y, int &starting_x, 
@@ -1361,6 +1448,8 @@ Mat3 buildViewRotationMatrix(const Quaternion& q) {
 
 
 
+extern uint64_t camera_projection_revision;
+
 struct Camera3D{
     Vec3 position {0, 0, 0};
     Quaternion orientation = Quaternion::identity();
@@ -1380,6 +1469,7 @@ struct Camera3D{
         position.x += worldDir.x * step;
         position.y += worldDir.y * step;
         position.z += worldDir.z * step;
+        ++camera_projection_revision;
     }
     
     void forward(double step)  { move({0, 0, 1}, step); }
@@ -1392,16 +1482,19 @@ struct Camera3D{
     void pitch(double angle) {
         Quaternion q = fromAxisAngle({1,0,0}, -angle); //negative due to screen flip
         orientation = (orientation * q).normalized();
+        ++camera_projection_revision;
     }
 
     void yaw(double angle) {
         Quaternion q = fromAxisAngle({0,1,0}, angle);
         orientation = (orientation * q).normalized();
+        ++camera_projection_revision;
     }
 
     void roll(double angle) {
         Quaternion q = fromAxisAngle({0,0,1}, angle);
         orientation = (orientation * q).normalized();
+        ++camera_projection_revision;
     }
     
     void rotate(int direction, double angle){
@@ -1495,6 +1588,8 @@ struct Point3D{
     int g = 0;
     int b = 0;
     double a = 1;
+    double u = 0.0;
+    double v = 0.0;
     
     Vec3 cam;
     int screenX_centre;
@@ -2024,6 +2119,9 @@ struct rastered_Tri{
     double transparencyA;
     double transparencyB;
     double transparencyC;
+    UV2 uv_A;
+    UV2 uv_B;
+    UV2 uv_C;
 };
 
 
@@ -2041,6 +2139,7 @@ struct Plane {
 
 struct ClipVertex {
     Vec3 pos;
+    UV2 uv;
     int r;
     int g;
     int b;
@@ -2071,6 +2170,8 @@ struct Triangle3D{
     double far_point;
     
     uint32_t ID;
+    Graphics::TextureId texture_id = Graphics::InvalidTexture;
+    bool textured = false;
     
     bool visible;
     bool is_point_cluster;
@@ -2157,6 +2258,8 @@ struct Triangle3D{
         out.pos.x = P.pos.x + t * (Q.pos.x - P.pos.x);
         out.pos.y = P.pos.y + t * (Q.pos.y - P.pos.y);
         out.pos.z = P.pos.z + t * (Q.pos.z - P.pos.z);
+        out.uv.u = P.uv.u + t * (Q.uv.u - P.uv.u);
+        out.uv.v = P.uv.v + t * (Q.uv.v - P.uv.v);
 
         out.r = P.r + t * (Q.r - P.r);
         out.g = P.g + t * (Q.g - P.g);
@@ -2251,9 +2354,9 @@ struct Triangle3D{
         
         std::vector<ClipVertex> poly;
         poly.reserve(15);
-        poly.emplace_back(ClipVertex{A,point1.r, point1.g, point1.b, point1.a});
-        poly.emplace_back(ClipVertex{B,point2.r, point2.g, point2.b, point2.a});
-        poly.emplace_back(ClipVertex{C,point3.r, point3.g, point3.b, point3.a});
+        poly.emplace_back(ClipVertex{A,{point1.u, point1.v},point1.r, point1.g, point1.b, point1.a});
+        poly.emplace_back(ClipVertex{B,{point2.u, point2.v},point2.r, point2.g, point2.b, point2.a});
+        poly.emplace_back(ClipVertex{C,{point3.u, point3.v},point3.r, point3.g, point3.b, point3.a});
         std::vector<ClipVertex> poly_swap;
         if (!(
               (p0.x>=0 && p0.x < WIDTH && p0.z>CAMERA3D.nearPlane && p0.y>=0 && p0.y<HEIGHT)
@@ -2288,12 +2391,6 @@ struct Triangle3D{
             v.pos = projectToScreen(v.pos, CAMERA3D.f);
         }
         
-        Vec3 v0pos = poly[0].pos;
-        uint32_t v0col = poly[0].to_uint();
-        double v0t = poly[0].a;
-        ClipVertex v1;
-        ClipVertex v2;
-        
         rastered_Tri tri_poly;
         double dm1 = 0;
         double dm2 = 0;
@@ -2311,11 +2408,23 @@ struct Triangle3D{
         std::vector<int> ys;
         
         for (int i = 1; i < int(poly.size()) - 1; ++i) {
-            
-            v1 = poly[i];
-            v2 = poly[i + 1];
-            
-            rasterizeTriangle(v0pos, v1.pos, v2.pos,
+            // Sort complete vertices together. rasterizeTriangle's old
+            // position-only swaps could detach UVs from their attributes and
+            // also mutate the shared fan vertex for later clipped triangles.
+            ClipVertex raster_v0 = poly[0];
+            ClipVertex raster_v1 = poly[i];
+            ClipVertex raster_v2 = poly[i + 1];
+            if (raster_v1.pos.y < raster_v0.pos.y) {
+                std::swap(raster_v0, raster_v1);
+            }
+            if (raster_v2.pos.y < raster_v0.pos.y) {
+                std::swap(raster_v0, raster_v2);
+            }
+            if (raster_v2.pos.y < raster_v1.pos.y) {
+                std::swap(raster_v1, raster_v2);
+            }
+
+            rasterizeTriangle(raster_v0.pos, raster_v1.pos, raster_v2.pos,
                 dm1, dm2, dm3, 
                 starting_y, starting_x, 
                 intermediate_y, intermediate_x,
@@ -2333,17 +2442,20 @@ struct Triangle3D{
             tri_poly.ending_x=ending_x;
             tri_poly.cross=cross;
             
-            tri_poly.point_A = v0pos;
-            tri_poly.col_A = v0col;
-            tri_poly.transparencyA = v0t;
+            tri_poly.point_A = raster_v0.pos;
+            tri_poly.col_A = raster_v0.to_uint();
+            tri_poly.transparencyA = raster_v0.a;
             
-            tri_poly.point_B = v1.pos;
-            tri_poly.col_B = v1.to_uint();
-            tri_poly.transparencyB = v1.a;
+            tri_poly.point_B = raster_v1.pos;
+            tri_poly.col_B = raster_v1.to_uint();
+            tri_poly.transparencyB = raster_v1.a;
             
-            tri_poly.point_C = v2.pos;
-            tri_poly.col_C = v2.to_uint();
-            tri_poly.transparencyC = v2.a;
+            tri_poly.point_C = raster_v2.pos;
+            tri_poly.col_C = raster_v2.to_uint();
+            tri_poly.transparencyC = raster_v2.a;
+            tri_poly.uv_A = raster_v0.uv;
+            tri_poly.uv_B = raster_v1.uv;
+            tri_poly.uv_C = raster_v2.uv;
             rastered_tris[rstr_count] = tri_poly;
             rstr_count++;            
         }
@@ -2361,6 +2473,47 @@ struct Triangle3D{
 
         for (int tri_p_count = 0; tri_p_count < rstr_count; ++tri_p_count) {
             rastered_Tri& tri_poly = rastered_tris[tri_p_count];
+
+            // get_transparency() is legacy-named and returns true for opaque
+            // triangles (all vertex alpha values are 1).
+            if (textured && !get_transparency()) {
+                (WINDOWBUFFER.*drawFn)(
+                    tri_poly.dm1,
+                    tri_poly.dm2,
+                    tri_poly.dm3,
+                    tri_poly.starting_y,
+                    tri_poly.starting_x,
+                    tri_poly.intermediate_y,
+                    tri_poly.intermediate_x,
+                    tri_poly.ending_y,
+                    tri_poly.ending_x,
+                    tri_poly.cross,
+                    tri_poly.point_A, tri_poly.col_A, tri_poly.transparencyA,
+                    tri_poly.point_B, tri_poly.col_B, tri_poly.transparencyB,
+                    tri_poly.point_C, tri_poly.col_C, tri_poly.transparencyC
+                );
+                continue;
+            }
+
+            if (textured) {
+                WINDOWBUFFER.drawTriangle_textured(
+                    tri_poly.dm1,
+                    tri_poly.dm2,
+                    tri_poly.dm3,
+                    tri_poly.starting_y,
+                    tri_poly.starting_x,
+                    tri_poly.intermediate_y,
+                    tri_poly.intermediate_x,
+                    tri_poly.ending_y,
+                    tri_poly.ending_x,
+                    tri_poly.cross,
+                    tri_poly.point_A, tri_poly.uv_A,
+                    tri_poly.point_B, tri_poly.uv_B,
+                    tri_poly.point_C, tri_poly.uv_C,
+                    texture_id
+                );
+                continue;
+            }
 
             (WINDOWBUFFER.*drawFn)(
                 tri_poly.dm1,
@@ -4081,6 +4234,9 @@ namespace Graphics {
     namespace {
         Input public_input;
 
+        std::unordered_map<TextureId, Texture> textures;
+        TextureId next_texture_id = 1;
+
         struct CachedMesh {
             uint64_t revision = UINT64_MAX;
             std::vector<::Triangle3D> triangles;
@@ -4089,6 +4245,48 @@ namespace Graphics {
         std::unordered_map<const Mesh*, CachedMesh> mesh_cache;
         std::unordered_map<const Mesh*, MeshId> mesh_ids;
         MeshId next_mesh_id = 0;
+    }
+
+    TextureId create_texture(Texture texture)
+    {
+        if (texture.width <= 0 || texture.height <= 0 ||
+            texture.rgba8.size() != static_cast<size_t>(texture.width) *
+                                      static_cast<size_t>(texture.height)) {
+            return InvalidTexture;
+        }
+
+        const TextureId id = next_texture_id++;
+        textures.emplace(id, std::move(texture));
+        return id;
+    }
+
+    bool destroy_texture(TextureId texture)
+    {
+        return texture != InvalidTexture && textures.erase(texture) != 0;
+    }
+
+    bool sample_texture(TextureId texture, double u, double v,
+                        uint32_t& rgb, double& alpha)
+    {
+        const auto it = textures.find(texture);
+        if (it == textures.end()) {
+            return false;
+        }
+
+        const Texture& image = it->second;
+        u = std::clamp(u, 0.0, 1.0);
+        v = std::clamp(v, 0.0, 1.0);
+        const int x = std::min(image.width - 1,
+            static_cast<int>(u * image.width));
+        const int y = std::min(image.height - 1,
+            static_cast<int>(v * image.height));
+        const uint32_t pixel = image.rgba8[static_cast<size_t>(y) * image.width + x];
+        const uint32_t r = (pixel >> 24) & 0xff;
+        const uint32_t g = (pixel >> 16) & 0xff;
+        const uint32_t b = (pixel >> 8) & 0xff;
+        alpha = static_cast<double>(pixel & 0xff) / 255.0;
+        rgb = (r << 16) | (g << 8) | b;
+        return true;
     }
 
     void RenderList::clear()
@@ -4171,10 +4369,38 @@ namespace Graphics {
             case Key::A:      button = ::Button::A; break;
             case Key::S:      button = ::Button::S; break;
             case Key::D:      button = ::Button::D; break;
+            case Key::Z:      button = ::Button::Z; break;
+            case Key::X:      button = ::Button::X; break;
+            case Key::U:      button = ::Button::U; break;
+            case Key::H:      button = ::Button::H; break;
+            case Key::J:      button = ::Button::J; break;
+            case Key::K:      button = ::Button::K; break;
+            case Key::Y:      button = ::Button::Y; break;
+            case Key::I:      button = ::Button::I; break;
             case Key::Escape: button = ::Button::Escape; break;
         }
 
         return button >= 0 && input->keyBoard[button].held != 0;
+    }
+
+    void move_camera(Vec3 local_direction, double distance)
+    {
+        CAMERA3D.move(
+            {local_direction.x, local_direction.y, local_direction.z},
+            distance);
+    }
+
+    void rotate_camera(Vec3 rotation_radians)
+    {
+        if (rotation_radians.x != 0.0) {
+            CAMERA3D.pitch(rotation_radians.x);
+        }
+        if (rotation_radians.y != 0.0) {
+            CAMERA3D.yaw(rotation_radians.y);
+        }
+        if (rotation_radians.z != 0.0) {
+            CAMERA3D.roll(rotation_radians.z);
+        }
     }
 
     const Input& get_input()
@@ -4293,6 +4519,23 @@ namespace Graphics {
                         std::tuple<int, int, int, double>(
                             mesh.colour.r, mesh.colour.g, mesh.colour.b, mesh.colour.a)
                     ));
+
+                    ::Triangle3D& triangle = cached.triangles.back();
+                    triangle.texture_id = mesh.material.texture;
+                    triangle.textured = triangle.texture_id != Graphics::InvalidTexture &&
+                                        mesh.uvs.size() == mesh.vertices.size();
+
+                    if (mesh.uvs.size() == mesh.vertices.size()) {
+                        const Graphics::Vec2& uv0 = mesh.uvs[indices[0]];
+                        const Graphics::Vec2& uv1 = mesh.uvs[indices[1]];
+                        const Graphics::Vec2& uv2 = mesh.uvs[indices[2]];
+                        triangle.point1.u = uv0.x;
+                        triangle.point1.v = uv0.y;
+                        triangle.point2.u = uv1.x;
+                        triangle.point2.v = uv1.y;
+                        triangle.point3.u = uv2.x;
+                        triangle.point3.v = uv2.y;
+                    }
                 }
 
                 cached.revision = mesh.revision;

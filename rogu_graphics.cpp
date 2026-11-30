@@ -2766,6 +2766,7 @@ struct Mesh3D{
 };
 std::vector<Mesh3D> meshes;
 uint64_t mesh_scene_generation = 0;
+std::vector<int> mesh_scene_dirty_ids;
 
 
 void print_meshes(){
@@ -3191,6 +3192,7 @@ struct MeshSpatialGrid {
     uint64_t generation = UINT64_MAX;
     std::unordered_map<uint64_t, size_t> cell_lookup;
     std::vector<Cell> cells;
+    std::vector<std::vector<uint64_t>> mesh_cell_keys;
 
     static int coordinate(double value)
     {
@@ -3206,44 +3208,79 @@ struct MeshSpatialGrid {
                static_cast<uint64_t>(z + BIAS);
     }
 
+    void add_mesh(int mesh_id)
+    {
+        const Mesh3D& mesh = meshes[mesh_id];
+        const double radius = mesh.furthest_point_radius * mesh.scale;
+        const int min_x = coordinate(mesh.centre_position.x - radius);
+        const int max_x = coordinate(mesh.centre_position.x + radius);
+        const int min_y = coordinate(mesh.centre_position.y - radius);
+        const int max_y = coordinate(mesh.centre_position.y + radius);
+        const int min_z = coordinate(mesh.centre_position.z - radius);
+        const int max_z = coordinate(mesh.centre_position.z + radius);
+
+        for (int z = min_z; z <= max_z; ++z) {
+            for (int y = min_y; y <= max_y; ++y) {
+                for (int x = min_x; x <= max_x; ++x) {
+                    const uint64_t cell_key = key(x, y, z);
+                    auto [it, inserted] = cell_lookup.emplace(cell_key, cells.size());
+                    if (inserted) {
+                        Cell cell;
+                        cell.x = x;
+                        cell.y = y;
+                        cell.z = z;
+                        cell.radius = CELL_SIZE * std::sqrt(3.0) * 0.5 + radius;
+                        cells.push_back(std::move(cell));
+                    }
+                    Cell& cell = cells[it->second];
+                    cell.radius = std::max(cell.radius,
+                        CELL_SIZE * std::sqrt(3.0) * 0.5 + radius);
+                    cell.mesh_ids.push_back(mesh_id);
+                    mesh_cell_keys[mesh_id].push_back(cell_key);
+                }
+            }
+        }
+    }
+
+    void remove_mesh(int mesh_id)
+    {
+        for (uint64_t cell_key : mesh_cell_keys[mesh_id]) {
+            auto it = cell_lookup.find(cell_key);
+            if (it == cell_lookup.end()) {
+                continue;
+            }
+            Cell& cell = cells[it->second];
+            cell.mesh_ids.erase(
+                std::remove(cell.mesh_ids.begin(), cell.mesh_ids.end(), mesh_id),
+                cell.mesh_ids.end());
+        }
+        mesh_cell_keys[mesh_id].clear();
+    }
+
     void rebuild()
     {
         cell_lookup.clear();
         cells.clear();
+        mesh_cell_keys.clear();
+        mesh_cell_keys.resize(meshes.size());
 
         for (int mesh_id = 0; mesh_id < static_cast<int>(meshes.size()); ++mesh_id) {
-            const Mesh3D& mesh = meshes[mesh_id];
-            const double radius = mesh.furthest_point_radius * mesh.scale;
-            const int min_x = coordinate(mesh.centre_position.x - radius);
-            const int max_x = coordinate(mesh.centre_position.x + radius);
-            const int min_y = coordinate(mesh.centre_position.y - radius);
-            const int max_y = coordinate(mesh.centre_position.y + radius);
-            const int min_z = coordinate(mesh.centre_position.z - radius);
-            const int max_z = coordinate(mesh.centre_position.z + radius);
-
-            for (int z = min_z; z <= max_z; ++z) {
-                for (int y = min_y; y <= max_y; ++y) {
-                    for (int x = min_x; x <= max_x; ++x) {
-                        const uint64_t cell_key = key(x, y, z);
-                        auto [it, inserted] = cell_lookup.emplace(cell_key, cells.size());
-                        if (inserted) {
-                            Cell cell;
-                            cell.x = x;
-                            cell.y = y;
-                            cell.z = z;
-                            const double half_diagonal = CELL_SIZE * std::sqrt(3.0) * 0.5;
-                            cell.radius = half_diagonal;
-                            cells.push_back(std::move(cell));
-                        }
-                        Cell& cell = cells[it->second];
-                        cell.radius = std::max(cell.radius,
-                            std::sqrt(3.0) * CELL_SIZE * 0.5 + radius);
-                        cell.mesh_ids.push_back(mesh_id);
-                    }
-                }
-            }
+            add_mesh(mesh_id);
         }
 
+        generation = mesh_scene_generation;
+    }
+
+    void update_dirty_meshes()
+    {
+        if (generation == UINT64_MAX || mesh_cell_keys.size() != meshes.size()) {
+            rebuild();
+            return;
+        }
+        for (int mesh_id : mesh_scene_dirty_ids) {
+            remove_mesh(mesh_id);
+            add_mesh(mesh_id);
+        }
         generation = mesh_scene_generation;
     }
 
@@ -3273,7 +3310,12 @@ struct MeshSpatialGrid {
     void collect_candidates(std::vector<int>& candidates)
     {
         if (generation != mesh_scene_generation) {
-            rebuild();
+            if (mesh_scene_dirty_ids.empty()) {
+                rebuild();
+            } else {
+                update_dirty_meshes();
+                mesh_scene_dirty_ids.clear();
+            }
         }
 
         candidates.clear();
@@ -4200,6 +4242,7 @@ namespace Graphics {
         if (rebuild_scene) {
             ::triangles.clear();
             ::meshes.clear();
+            ::mesh_scene_dirty_ids.clear();
             cached_mesh_revisions.clear();
             cached_item_revisions.clear();
             cached_mesh_indices.clear();
@@ -4364,6 +4407,7 @@ namespace Graphics {
                     }
                 }
                 ++mesh.world_revision;
+                ::mesh_scene_dirty_ids.push_back(mesh_index);
                 cached_item_revisions[item_index] = item.revision;
             }
             ++::mesh_scene_generation;

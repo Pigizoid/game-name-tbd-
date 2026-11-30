@@ -115,6 +115,7 @@ namespace Graphics {
     void mark_mesh_changed(Mesh& mesh);
 
     TextureId create_texture(Texture texture);
+    TextureId load_texture(const char* path);
     bool destroy_texture(TextureId texture);
     bool sample_texture(TextureId texture, double u, double v,
                         uint32_t& rgb, double& alpha);

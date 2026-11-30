@@ -4,6 +4,7 @@
 #include "rogu_graphics.h"
 
 #include <windows.h>
+#include <wincodec.h>
 #include <vector>
 #include <random>
 #include <iostream>
@@ -4260,6 +4261,85 @@ namespace Graphics {
         return id;
     }
 
+    TextureId load_texture(const char* path)
+    {
+        if (path == nullptr) {
+            return InvalidTexture;
+        }
+
+        const int path_length = MultiByteToWideChar(
+            CP_UTF8, 0, path, -1, nullptr, 0);
+        if (path_length <= 1) {
+            return InvalidTexture;
+        }
+        std::wstring wide_path(static_cast<size_t>(path_length), L'\0');
+        MultiByteToWideChar(
+            CP_UTF8, 0, path, -1, wide_path.data(), path_length);
+        wide_path.resize(static_cast<size_t>(path_length - 1));
+
+        IWICImagingFactory* factory = nullptr;
+        IWICBitmapDecoder* decoder = nullptr;
+        IWICBitmapFrameDecode* frame = nullptr;
+        IWICFormatConverter* converter = nullptr;
+        Texture texture;
+        HRESULT hr = CoCreateInstance(
+            CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+            IID_IWICImagingFactory, reinterpret_cast<void**>(&factory));
+        if (FAILED(hr)) {
+            return InvalidTexture;
+        }
+
+        hr = factory->CreateDecoderFromFilename(
+            wide_path.c_str(), nullptr, GENERIC_READ,
+            WICDecodeMetadataCacheOnLoad, &decoder);
+        if (SUCCEEDED(hr)) {
+            hr = decoder->GetFrame(0, &frame);
+        }
+        if (SUCCEEDED(hr)) {
+            hr = factory->CreateFormatConverter(&converter);
+        }
+        if (SUCCEEDED(hr)) {
+            hr = converter->Initialize(
+                frame, GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone, nullptr, 0.0,
+                WICBitmapPaletteTypeCustom);
+        }
+
+        UINT width = 0;
+        UINT height = 0;
+        if (SUCCEEDED(hr)) {
+            hr = frame->GetSize(&width, &height);
+        }
+        if (SUCCEEDED(hr) && width > 0 && height > 0) {
+            texture.width = static_cast<int>(width);
+            texture.height = static_cast<int>(height);
+            std::vector<uint8_t> rgba(
+                static_cast<size_t>(width) * height * 4);
+            hr = converter->CopyPixels(
+                nullptr, width * 4, static_cast<UINT>(rgba.size()), rgba.data());
+            if (SUCCEEDED(hr)) {
+                texture.rgba8.resize(static_cast<size_t>(width) * height);
+                for (size_t i = 0; i < texture.rgba8.size(); ++i) {
+                    const uint8_t* pixel = rgba.data() + i * 4;
+                    texture.rgba8[i] =
+                        (static_cast<uint32_t>(pixel[0]) << 24) |
+                        (static_cast<uint32_t>(pixel[1]) << 16) |
+                        (static_cast<uint32_t>(pixel[2]) << 8) |
+                        static_cast<uint32_t>(pixel[3]);
+                }
+            }
+        }
+
+        if (converter != nullptr) converter->Release();
+        if (frame != nullptr) frame->Release();
+        if (decoder != nullptr) decoder->Release();
+        factory->Release();
+        if (FAILED(hr)) {
+            return InvalidTexture;
+        }
+        return create_texture(std::move(texture));
+    }
+
     bool destroy_texture(TextureId texture)
     {
         return texture != InvalidTexture && textures.erase(texture) != 0;
@@ -4411,6 +4491,10 @@ namespace Graphics {
 
     bool init()
     {
+        const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE) {
+            return false;
+        }
         return initialise_graphics_window();
     }
 
@@ -4688,6 +4772,7 @@ namespace Graphics {
             VirtualFree(WINDOWBUFFER.transparency_buffer, 0, MEM_RELEASE);
             WINDOWBUFFER.transparency_buffer = nullptr;
         }
+        CoUninitialize();
     }
 
 }

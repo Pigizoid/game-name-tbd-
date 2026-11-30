@@ -75,7 +75,10 @@ void build_benchmark_scene()
                 even ? 0xF5F5F5FFu : 0x183050FFu;
         }
     }
-    uv_test_texture = Graphics::create_texture(std::move(checker));
+    uv_test_texture = Graphics::load_texture("brick.jpg");
+    if (uv_test_texture == Graphics::InvalidTexture) {
+        uv_test_texture = Graphics::create_texture(std::move(checker));
+    }
 
     uv_test_mesh = cube_mesh;
     uv_test_mesh.colour = {255, 255, 255, 1.0};

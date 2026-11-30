@@ -61,6 +61,7 @@ namespace Graphics {
     private:
         friend void render(const RenderList& render_list);
         std::vector<RenderItem> items;
+        uint64_t revision = 0;
     };
 
     using MeshId = uint64_t;

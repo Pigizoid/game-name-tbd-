@@ -7,6 +7,7 @@
 #include <vector>
 #include <random>
 #include <iostream>
+#include <iomanip>
 #include <string>
 #include <tuple>
 #include <cmath>
@@ -2371,10 +2372,33 @@ struct Mesh3D{
     
     
     bool is_mesh_radius_visible(){
-        double mesh_radius = find_mesh_screen_radius();
-        if (mesh_radius <= clust_dist){ //clust_dist
+        Vec3 camCenter = worldToCameraMatrix(
+            centre_position,
+            CAMERA3D.position,
+            CAMERA3D.viewRot
+        );
+
+        double world_radius = furthest_point_radius * scale;
+        if (camCenter.z + world_radius <= CAMERA3D.nearPlane) {
             return false;
         }
+
+        double projected_depth = std::max(camCenter.z, CAMERA3D.nearPlane);
+        double projected_radius = world_radius * CAMERA3D.f * half_W / projected_depth;
+
+        // Small meshes become point clusters instead of entering triangle work.
+        if (camCenter.z > CAMERA3D.nearPlane && projected_radius <= clust_dist) {
+            return false;
+        }
+
+        // Reject bounding spheres completely outside the screen frustum.
+        double screen_x = (camCenter.x * CAMERA3D.f / projected_depth + 1.0) * half_W;
+        double screen_y = (camCenter.y * CAMERA3D.f / projected_depth + 1.0) * half_H;
+        if (screen_x + projected_radius < 0 || screen_x - projected_radius >= WIDTH ||
+            screen_y + projected_radius < 0 || screen_y - projected_radius >= HEIGHT) {
+            return false;
+        }
+
         return true;
     };
     
@@ -2986,6 +3010,71 @@ bool NO_XRAY = true;
 bool move_mode = false;
 uint64_t selected_mesh = 0;
 
+struct RenderProfile {
+    static constexpr int STAGE_COUNT = 6;
+    const char* stage_names[STAGE_COUNT] = {
+        "mesh/triangle cull",
+        "triangle pass",
+        "point-cluster pass",
+        "line pass",
+        "point pass",
+        "UI/transparency"
+    };
+    double stage_ms[STAGE_COUNT] = {};
+    uint64_t frames = 0;
+    uint64_t total_meshes = 0;
+    uint64_t visible_meshes = 0;
+    uint64_t total_triangles = 0;
+    uint64_t visible_triangles = 0;
+    uint64_t point_clusters = 0;
+    uint64_t visible_lines = 0;
+    uint64_t visible_points = 0;
+    std::chrono::steady_clock::time_point report_start = std::chrono::steady_clock::now();
+};
+
+RenderProfile RENDER_PROFILE;
+
+void report_render_profile(uint64_t visible_meshes,
+                           uint64_t visible_triangles,
+                           uint64_t point_clusters,
+                           uint64_t visible_lines,
+                           uint64_t visible_points)
+{
+    RENDER_PROFILE.frames++;
+    RENDER_PROFILE.total_meshes += meshes.size();
+    RENDER_PROFILE.visible_meshes += visible_meshes;
+    RENDER_PROFILE.total_triangles += triangles.size();
+    RENDER_PROFILE.visible_triangles += visible_triangles;
+    RENDER_PROFILE.point_clusters += point_clusters;
+    RENDER_PROFILE.visible_lines += visible_lines;
+    RENDER_PROFILE.visible_points += visible_points;
+
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed = std::chrono::duration<double>(now - RENDER_PROFILE.report_start).count();
+    if (elapsed < 1.0) {
+        return;
+    }
+
+    const double frame_count = static_cast<double>(RENDER_PROFILE.frames);
+    std::cout << std::fixed << std::setprecision(2)
+              << "profile: frames=" << RENDER_PROFILE.frames;
+    for (int i = 0; i < RenderProfile::STAGE_COUNT; ++i) {
+        std::cout << " " << RENDER_PROFILE.stage_names[i] << "="
+                  << RENDER_PROFILE.stage_ms[i] / frame_count << " ms";
+    }
+    std::cout << " | meshes=" << RENDER_PROFILE.total_meshes / frame_count
+              << " visible_meshes=" << RENDER_PROFILE.visible_meshes / frame_count
+              << " triangles=" << RENDER_PROFILE.total_triangles / frame_count
+              << " visible_triangles=" << RENDER_PROFILE.visible_triangles / frame_count
+              << " point_clusters=" << RENDER_PROFILE.point_clusters / frame_count
+              << " lines=" << RENDER_PROFILE.visible_lines / frame_count
+              << " points=" << RENDER_PROFILE.visible_points / frame_count
+              << "\n";
+
+    RENDER_PROFILE = RenderProfile{};
+    RENDER_PROFILE.report_start = now;
+}
+
 
 int renderScene(){
     
@@ -2999,24 +3088,65 @@ int renderScene(){
     //std::cout<<CAMERA3D.position.x<<" "<<CAMERA3D.position.y<<" "<<CAMERA3D.position.z<<"\n";
     
     CAMERA3D.viewRot = buildViewRotationMatrix(CAMERA3D.orientation);
+
+    auto profile_stage_start = std::chrono::steady_clock::now();
+    auto record_profile_stage = [&](int stage) {
+        const auto now = std::chrono::steady_clock::now();
+        RENDER_PROFILE.stage_ms[stage] +=
+            std::chrono::duration<double, std::milli>(now - profile_stage_start).count();
+        profile_stage_start = now;
+    };
     
     
-    std::vector<Point3D> temp_mesh_points;
-    std::vector<std::vector<int>> invisiblePerThread_meshes(THREAD_COUNT);
-    
-    std::vector<std::vector<int>> visiblePerThread_triangle_points(THREAD_COUNT);
-    std::vector<std::vector<int>> visiblePerThread_triangle_indexes(THREAD_COUNT);
+    // Reuse scratch storage between frames. All worker jobs are joined before
+    // renderScene returns, so these buffers are safe to reuse.
+    static std::vector<Point3D> temp_mesh_points;
+    static std::vector<std::vector<int>> invisiblePerThread_meshes(THREAD_COUNT);
+    static std::vector<std::vector<int>> visiblePerThread_triangle_points(THREAD_COUNT);
+    static std::vector<std::vector<int>> visiblePerThread_triangle_indexes(THREAD_COUNT);
+    static std::vector<Point3D*> temp_triangle_points;
+    static std::vector<std::vector<Point3D*>> visiblePerThread_clustpoints(THREAD_COUNT);
+    static std::vector<int> transparent_tris_indexes;
+    static std::vector<int> transparent_point_clusters_indexes;
+    static std::vector<std::vector<Line3D*>> visiblePerThread_lines(THREAD_COUNT);
+    static std::vector<Line3D> accumulate_merge_lines(THREAD_COUNT);
+    static std::vector<std::vector<Point3D*>> visiblePerThread_points(THREAD_COUNT);
+    static std::vector<int> transparent_points_indexes;
+
+    temp_mesh_points.clear();
+    temp_triangle_points.clear();
+    transparent_tris_indexes.clear();
+    transparent_point_clusters_indexes.clear();
+    transparent_points_indexes.clear();
+    for (int t = 0; t < int(THREAD_COUNT); ++t) {
+        invisiblePerThread_meshes[t].clear();
+        visiblePerThread_triangle_points[t].clear();
+        visiblePerThread_triangle_indexes[t].clear();
+        visiblePerThread_clustpoints[t].clear();
+        visiblePerThread_lines[t].clear();
+        visiblePerThread_points[t].clear();
+        accumulate_merge_lines[t] = Line3D{};
+    }
+
+    auto& scratch_invisible_meshes = invisiblePerThread_meshes;
+    auto& scratch_triangle_points = visiblePerThread_triangle_points;
+    auto& scratch_triangle_indexes = visiblePerThread_triangle_indexes;
+    auto& scratch_cluster_points = visiblePerThread_clustpoints;
+    auto& scratch_temp_points = temp_triangle_points;
+    auto& scratch_lines = visiblePerThread_lines;
+    auto& scratch_merge_lines = accumulate_merge_lines;
+    auto& scratch_points = visiblePerThread_points;
     
     int chunkSizeMeshes = meshes.size() / THREAD_COUNT;
     for (int m = 0; m < int(THREAD_COUNT); ++m) { 
         int start = m * chunkSizeMeshes; 
         int end = (m == int(THREAD_COUNT) - 1) ? meshes.size() : start + chunkSizeMeshes; 
         
-        pool.enqueue([=, &invisiblePerThread_meshes, &visiblePerThread_triangle_points, &visiblePerThread_triangle_indexes]() {
-            std::vector<int>& local_invisible_meshes = invisiblePerThread_meshes[m];
+        pool.enqueue([=, &scratch_invisible_meshes, &scratch_triangle_points, &scratch_triangle_indexes]() {
+            std::vector<int>& local_invisible_meshes = scratch_invisible_meshes[m];
             
-            std::vector<int>& local_point_clusters = visiblePerThread_triangle_points[m];
-            std::vector<int>& local_indexes = visiblePerThread_triangle_indexes[m];
+            std::vector<int>& local_point_clusters = scratch_triangle_points[m];
+            std::vector<int>& local_indexes = scratch_triangle_indexes[m];
             
 
             for (int i = start; i < end; ++i) {
@@ -3061,13 +3191,12 @@ int renderScene(){
             temp_mesh_points.push_back(mesh_clust);
         }
     }
+    record_profile_stage(0);
     
     
     
     
     int number_of_triangles = 0;
-    
-    std::vector<int> transparent_tris_indexes;
     
     for (int m = 0; m < int(THREAD_COUNT); ++m) {
         for (int tri_ID : visiblePerThread_triangle_indexes[m]) {
@@ -3082,9 +3211,7 @@ int renderScene(){
             }
         }
     }
-    
-    
-    std::vector<Point3D*> temp_triangle_points;
+    record_profile_stage(1);
     
     
     //std::cout<<"mc size :"<<temp_mesh_points.size()<<"\n";
@@ -3093,7 +3220,7 @@ int renderScene(){
     }
     
     
-    int number_of_point_clusters = 0;
+    int number_of_point_clusters = static_cast<int>(temp_mesh_points.size());
     for (int t = 0; t < int(THREAD_COUNT); ++t) {
         number_of_point_clusters+= int(visiblePerThread_triangle_points[t].size());
         for (int& ptc : visiblePerThread_triangle_points[t]) {
@@ -3102,6 +3229,7 @@ int renderScene(){
             temp_triangle_points.push_back(&triangles[ptc].point3);
         }
     }
+    record_profile_stage(2);
     
     
      before = std::chrono::high_resolution_clock::now();
@@ -3117,26 +3245,24 @@ int renderScene(){
      before = std::chrono::high_resolution_clock::now();    
     
     
-    std::vector<std::vector<Point3D*>> visiblePerThread_clustpoints(THREAD_COUNT);
-    
     int chunkSize_clustPoints = temp_triangle_points.size() / THREAD_COUNT;
     for (int t = 0; t < int(THREAD_COUNT); ++t) { 
         int start = t * chunkSize_clustPoints; 
         int end = (t == int(THREAD_COUNT) - 1) ? temp_triangle_points.size() : start + chunkSize_clustPoints; 
         
-        pool.enqueue([=, &visiblePerThread_clustpoints, &temp_triangle_points]() {
-            std::vector<Point3D*>& local = visiblePerThread_clustpoints[t];
+        pool.enqueue([=, &scratch_cluster_points, &scratch_temp_points]() {
+            std::vector<Point3D*>& local = scratch_cluster_points[t];
 
             for (int i = start; i < end; ++i) {
-                Point3D* p = temp_triangle_points[i];
+                Point3D* p = scratch_temp_points[i];
                 p->ID = i;
                 p->load_render();
                 if (p->visible == 1) {
                     if (p->sizePixels <=2 and p->a==1){
                         p->quick_render();
                     }else{
-                        temp_triangle_points[i] = p;
-                        local.push_back(temp_triangle_points[i]);
+                        scratch_temp_points[i] = p;
+                        local.push_back(scratch_temp_points[i]);
                     }
                 }
             }
@@ -3145,7 +3271,6 @@ int renderScene(){
     pool.wait(); 
     
     
-    std::vector<int> transparent_point_clusters_indexes;
     for (int t = 0; t < int(THREAD_COUNT); ++t) {
         for (Point3D* p : visiblePerThread_clustpoints[t]) {
             if (p->a==1){
@@ -3185,10 +3310,6 @@ int renderScene(){
     
     
     
-    std::vector<std::vector<Line3D*>> visiblePerThread_lines(THREAD_COUNT);
-    std::vector<Line3D> accumulate_merge_lines(THREAD_COUNT);
-    
-    
       before = std::chrono::high_resolution_clock::now();
     
     /*
@@ -3201,9 +3322,9 @@ int renderScene(){
         int start = t * chunkSizeLines; 
         int end = (t == int(THREAD_COUNT) - 1) ? lines.size() : start + chunkSizeLines; 
         
-        pool.enqueue([=, &visiblePerThread_lines, &accumulate_merge_lines]() {
-            std::vector<Line3D*>& local = visiblePerThread_lines[t];
-            Line3D& accumulate_merge_line = accumulate_merge_lines[t];
+        pool.enqueue([=, &scratch_lines, &scratch_merge_lines]() {
+            std::vector<Line3D*>& local = scratch_lines[t];
+            Line3D& accumulate_merge_line = scratch_merge_lines[t];
 
             for (int i = start; i < end; ++i) {
                 Line3D l = lines[i]; //fast local copy
@@ -3239,10 +3360,7 @@ int renderScene(){
         }
     }
     
-    for (auto& threadVector : visiblePerThread_lines) {
-        threadVector.clear();
-    }
-    accumulate_merge_lines.clear();
+    record_profile_stage(3);
     //std::cout<<" | lines: "<<number_of_lines<<" load: "<<elapsed<<" |";
     
      after = std::chrono::high_resolution_clock::now();
@@ -3254,19 +3372,13 @@ int renderScene(){
     //----render points
       before = std::chrono::high_resolution_clock::now();
     
-    std::vector<std::vector<Point3D*>> visiblePerThread_points(THREAD_COUNT); //make the threads check point visibility
-    
-    for (auto& threadVector : visiblePerThread_points) {
-        threadVector.clear();
-    }
-    
     int chunkSizePoints = points.size() / THREAD_COUNT;
     for (int t = 0; t < int(THREAD_COUNT); ++t) { 
         int start = t * chunkSizePoints; 
         int end = (t == int(THREAD_COUNT) - 1) ? points.size() : start + chunkSizePoints; 
         
-        pool.enqueue([=, &visiblePerThread_points]() {
-            std::vector<Point3D*>& local = visiblePerThread_points[t];
+        pool.enqueue([=, &scratch_points]() {
+            std::vector<Point3D*>& local = scratch_points[t];
 
             for (int i = start; i < end; ++i) {
                 Point3D p = points[i]; //fast local copy
@@ -3292,8 +3404,6 @@ int renderScene(){
 
     int number_of_points = 0;
     
-    std::vector<int> transparent_points_indexes;
-    
     for (int t = 0; t < int(THREAD_COUNT); ++t) {
         number_of_points+= int(visiblePerThread_points[t].size());
         for (Point3D* p : visiblePerThread_points[t]) {
@@ -3305,11 +3415,8 @@ int renderScene(){
         }
     }
     
-    for (auto& threadVector : visiblePerThread_points) {
-        threadVector.clear();
-    }
-    
     renderUI(); 
+    record_profile_stage(4);
     
     after = std::chrono::high_resolution_clock::now();
     
@@ -3323,27 +3430,49 @@ int renderScene(){
     
     
     // TRANSPARENCY BELOW
-    
-    WINDOWBUFFER.initialise_transparency();
-    
-    
-    for (int t_index : transparent_tris_indexes){
-        Triangle3D& tri = triangles[t_index];
-        tri.render();
-        
+
+    const bool has_transparency =
+        !transparent_tris_indexes.empty() ||
+        !transparent_point_clusters_indexes.empty() ||
+        !transparent_points_indexes.empty();
+
+    if (has_transparency) {
+        WINDOWBUFFER.initialise_transparency();
+
+        for (int t_index : transparent_tris_indexes){
+            Triangle3D& tri = triangles[t_index];
+            tri.render();
+        }
+
+        for (int p_index : transparent_point_clusters_indexes){
+            Point3D* point = temp_triangle_points[p_index];
+            point->render();
+        }
+
+        for (int p_index : transparent_points_indexes){
+            Point3D& point = points[p_index];
+            point.render();
+        }
+
+        WINDOWBUFFER.render_transparency_buffer();
     }
-    
-    for (int p_index : transparent_point_clusters_indexes){
-        Point3D* point = temp_triangle_points[p_index];
-        point->render();
-    }
-    
-    for (int p_index : transparent_points_indexes){
-        Point3D& point = points[p_index];
-        point.render();
-    }
-    
-    WINDOWBUFFER.render_transparency_buffer();
+
+    record_profile_stage(5);
+    report_render_profile(
+        meshes.size() - temp_mesh_points.size(),
+        visiblePerThread_triangle_indexes.size() == 0
+            ? 0
+            : [&]() {
+                uint64_t count = 0;
+                for (const auto& indexes : visiblePerThread_triangle_indexes) {
+                    count += indexes.size();
+                }
+                return count;
+            }(),
+        number_of_point_clusters,
+        number_of_lines,
+        number_of_points
+    );
     
     
     
@@ -3664,11 +3793,13 @@ namespace Graphics {
     void RenderList::clear()
     {
         items.clear();
+        ++revision;
     }
 
     InstanceId RenderList::submit(const Mesh& mesh, const Transform& transform)
     {
         items.push_back({&mesh, transform});
+        ++revision;
         return static_cast<InstanceId>(items.size() - 1);
     }
 
@@ -3678,6 +3809,7 @@ namespace Graphics {
             return false;
         }
         items[instance].transform.position = position;
+        ++revision;
         return true;
     }
 
@@ -3687,6 +3819,7 @@ namespace Graphics {
             return false;
         }
         items[instance].transform.rotation = rotation;
+        ++revision;
         return true;
     }
 
@@ -3696,6 +3829,7 @@ namespace Graphics {
             return false;
         }
         items[instance].transform.scale = scale;
+        ++revision;
         return true;
     }
 
@@ -3765,16 +3899,51 @@ namespace Graphics {
 
     void render(const RenderList& render_list)
     {
-        ::triangles.clear();
-        ::meshes.clear();
+        static const RenderList* cached_render_list = nullptr;
+        static uint64_t cached_render_list_revision = UINT64_MAX;
+        static std::vector<uint64_t> cached_mesh_revisions;
 
-        for (const RenderItem& item : render_list.items) {
-            if (item.mesh == nullptr) {
-                continue;
+        bool rebuild_scene = cached_render_list != &render_list ||
+                             cached_render_list_revision != render_list.revision ||
+                             cached_mesh_revisions.size() != render_list.items.size();
+
+        if (!rebuild_scene) {
+            for (size_t i = 0; i < render_list.items.size(); ++i) {
+                const RenderItem& item = render_list.items[i];
+                const uint64_t mesh_revision = item.mesh != nullptr
+                    ? item.mesh->revision
+                    : UINT64_MAX;
+                if (cached_mesh_revisions[i] != mesh_revision) {
+                    rebuild_scene = true;
+                    break;
+                }
             }
+        }
 
-            const Mesh& mesh = *item.mesh;
-            CachedMesh& cached = mesh_cache[&mesh];
+        if (rebuild_scene) {
+            ::triangles.clear();
+            ::meshes.clear();
+            cached_mesh_revisions.clear();
+            cached_mesh_revisions.reserve(render_list.items.size());
+
+            size_t triangle_capacity = 0;
+            for (const RenderItem& item : render_list.items) {
+                if (item.mesh != nullptr) {
+                    triangle_capacity += item.mesh->triangles.size();
+                }
+            }
+            ::triangles.reserve(triangle_capacity);
+            ::meshes.reserve(render_list.items.size());
+
+            for (const RenderItem& item : render_list.items) {
+                if (item.mesh == nullptr) {
+                    cached_mesh_revisions.push_back(UINT64_MAX);
+                    continue;
+                }
+
+                const Mesh& mesh = *item.mesh;
+                cached_mesh_revisions.push_back(mesh.revision);
+                CachedMesh& cached = mesh_cache[&mesh];
 
             if (cached.revision != mesh.revision) {
                 cached.triangles.clear();
@@ -3802,41 +3971,45 @@ namespace Graphics {
                 cached.revision = mesh.revision;
             }
 
-            const int first_triangle = static_cast<int>(::triangles.size());
-            ::triangles.insert(::triangles.end(), cached.triangles.begin(), cached.triangles.end());
+                const int first_triangle = static_cast<int>(::triangles.size());
+                ::triangles.insert(::triangles.end(), cached.triangles.begin(), cached.triangles.end());
 
-            Quaternion rotation = Quaternion::identity();
-            rotation = fromAxisAngle({1, 0, 0}, item.transform.rotation.x) * rotation;
-            rotation = fromAxisAngle({0, 1, 0}, item.transform.rotation.y) * rotation;
-            rotation = fromAxisAngle({0, 0, 1}, item.transform.rotation.z) * rotation;
-            rotation = rotation.normalized();
+                Quaternion rotation = Quaternion::identity();
+                rotation = fromAxisAngle({1, 0, 0}, item.transform.rotation.x) * rotation;
+                rotation = fromAxisAngle({0, 1, 0}, item.transform.rotation.y) * rotation;
+                rotation = fromAxisAngle({0, 0, 1}, item.transform.rotation.z) * rotation;
+                rotation = rotation.normalized();
 
-            for (int triangle_index = first_triangle;
-                 triangle_index < static_cast<int>(::triangles.size());
-                 ++triangle_index) {
-                Triangle3D& triangle = ::triangles[triangle_index];
-                Point3D* triangle_points[] = {
-                    &triangle.point1, &triangle.point2, &triangle.point3
-                };
-
-                for (Point3D* point : triangle_points) {
-                    ::Vec3 local_point{
-                        point->x * item.transform.scale.x,
-                        point->y * item.transform.scale.y,
-                        point->z * item.transform.scale.z
+                for (int triangle_index = first_triangle;
+                     triangle_index < static_cast<int>(::triangles.size());
+                     ++triangle_index) {
+                    Triangle3D& triangle = ::triangles[triangle_index];
+                    Point3D* triangle_points[] = {
+                        &triangle.point1, &triangle.point2, &triangle.point3
                     };
-                    ::Vec3 rotated_point = rotateVec(rotation, local_point);
 
-                    point->x = rotated_point.x + item.transform.position.x;
-                    point->y = rotated_point.y + item.transform.position.y;
-                    point->z = rotated_point.z + item.transform.position.z;
+                    for (Point3D* point : triangle_points) {
+                        ::Vec3 local_point{
+                            point->x * item.transform.scale.x,
+                            point->y * item.transform.scale.y,
+                            point->z * item.transform.scale.z
+                        };
+                        ::Vec3 rotated_point = rotateVec(rotation, local_point);
+
+                        point->x = rotated_point.x + item.transform.position.x;
+                        point->y = rotated_point.y + item.transform.position.y;
+                        point->z = rotated_point.z + item.transform.position.z;
+                    }
+                }
+
+                const int triangle_count = static_cast<int>(::triangles.size()) - first_triangle;
+                if (triangle_count > 0) {
+                    ::create_mesh("render_list_mesh", triangle_count);
                 }
             }
 
-            const int triangle_count = static_cast<int>(::triangles.size()) - first_triangle;
-            if (triangle_count > 0) {
-                ::create_mesh("render_list_mesh", triangle_count);
-            }
+            cached_render_list = &render_list;
+            cached_render_list_revision = render_list.revision;
         }
 
         ::renderScene();

@@ -36,6 +36,32 @@ Graphics::Mesh cube_mesh = {
     }
 };
 
+Graphics::RenderList benchmark_render_list;
+
+void build_benchmark_scene()
+{
+    // 50 x 20 cubes across each of 20 depth layers = 20,000 instances.
+    // The increasing depth gives the renderer a chance to collapse distant
+    // geometry into point clusters.
+    constexpr int cubes_x = 50;
+    constexpr int cubes_y = 20;
+    constexpr int depth_layers = 20;
+
+    for (int depth = 0; depth < depth_layers; ++depth) {
+        for (int y = 0; y < cubes_y; ++y) {
+            for (int x = 0; x < cubes_x; ++x) {
+                Graphics::Transform transform;
+                transform.position = {
+                    (x - (cubes_x - 1) * 0.5) * 2.5,
+                    (y - (cubes_y - 1) * 0.5) * 2.5,
+                    8.0 + depth * 4.0
+                };
+                benchmark_render_list.submit(cube_mesh, transform);
+            }
+        }
+    }
+}
+
 
 // -------------------------
 // GAME LOGIC
@@ -65,13 +91,7 @@ void update_game()
 
 void render_game()
 {
-    Graphics::RenderList render_list;
-
-    Graphics::Transform cube_transform;
-    cube_transform.position = {player.x, player.y, player.z + 5.0};
-    render_list.submit(cube_mesh, cube_transform);
-
-    Graphics::render(render_list);
+    Graphics::render(benchmark_render_list);
 }
 
 
@@ -84,6 +104,8 @@ int main()
     if (!Graphics::init()) {
         return 1;
     }
+
+    build_benchmark_scene();
 
     bool running = true;
     using Clock = std::chrono::high_resolution_clock;

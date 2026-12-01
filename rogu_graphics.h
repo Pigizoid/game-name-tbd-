@@ -51,11 +51,18 @@ namespace Graphics {
         Blend
     };
 
+    enum class TextureAddressMode {
+        Clamp,
+        Repeat
+    };
+
     struct Material {
         Colour base_colour;
         TextureId texture = InvalidTexture;
         BlendMode blend = BlendMode::Opaque;
         bool depth_write = true;
+        TextureAddressMode address_u = TextureAddressMode::Clamp;
+        TextureAddressMode address_v = TextureAddressMode::Clamp;
     };
 
     // Texture storage is kept in renderer-native RGBA8 form. Loading and
@@ -118,6 +125,8 @@ namespace Graphics {
     TextureId load_texture(const char* path);
     bool destroy_texture(TextureId texture);
     bool sample_texture(TextureId texture, double u, double v,
+                        TextureAddressMode address_u,
+                        TextureAddressMode address_v,
                         uint32_t& rgb, double& alpha);
 
     struct Input {

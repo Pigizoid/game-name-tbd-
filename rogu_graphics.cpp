@@ -1009,7 +1009,9 @@ struct WindowBuffer{
         Vec3 A, UV2 uvA,
         Vec3 B, UV2 uvB,
         Vec3 C, UV2 uvC,
-        Graphics::TextureId texture_id)
+        Graphics::TextureId texture_id,
+        Graphics::TextureAddressMode address_u,
+        Graphics::TextureAddressMode address_v)
     {
         const double bycy = B.y - C.y;
         const double aycy = A.y - C.y;
@@ -1069,7 +1071,9 @@ struct WindowBuffer{
                     const double inv_z = 1.0 / z;
                     uint32_t rgb = 0;
                     double alpha = 1.0;
-                    if (Graphics::sample_texture(texture_id, uoz * inv_z, voz * inv_z, rgb, alpha) &&
+                    if (Graphics::sample_texture(
+                            texture_id, uoz * inv_z, voz * inv_z,
+                            address_u, address_v, rgb, alpha) &&
                         depthPass(row + x, z)) {
                         colour_buffer[row + x] = rgb;
                         z_buffer[row + x] = z;
@@ -2173,6 +2177,8 @@ struct Triangle3D{
     uint32_t ID;
     Graphics::TextureId texture_id = Graphics::InvalidTexture;
     bool textured = false;
+    Graphics::TextureAddressMode address_u = Graphics::TextureAddressMode::Clamp;
+    Graphics::TextureAddressMode address_v = Graphics::TextureAddressMode::Clamp;
     
     bool visible;
     bool is_point_cluster;
@@ -2511,7 +2517,9 @@ struct Triangle3D{
                     tri_poly.point_A, tri_poly.uv_A,
                     tri_poly.point_B, tri_poly.uv_B,
                     tri_poly.point_C, tri_poly.uv_C,
-                    texture_id
+                    texture_id,
+                    address_u,
+                    address_v
                 );
                 continue;
             }
@@ -4236,6 +4244,7 @@ namespace Graphics {
         Input public_input;
 
         std::unordered_map<TextureId, Texture> textures;
+        std::unordered_map<std::string, TextureId> texture_paths;
         TextureId next_texture_id = 1;
 
         struct CachedMesh {
@@ -4265,6 +4274,11 @@ namespace Graphics {
     {
         if (path == nullptr) {
             return InvalidTexture;
+        }
+        const std::string cache_key(path);
+        const auto cached = texture_paths.find(cache_key);
+        if (cached != texture_paths.end()) {
+            return cached->second;
         }
 
         const int path_length = MultiByteToWideChar(
@@ -4337,15 +4351,30 @@ namespace Graphics {
         if (FAILED(hr)) {
             return InvalidTexture;
         }
-        return create_texture(std::move(texture));
+        const TextureId id = create_texture(std::move(texture));
+        if (id != InvalidTexture) {
+            texture_paths.emplace(cache_key, id);
+        }
+        return id;
     }
 
     bool destroy_texture(TextureId texture)
     {
-        return texture != InvalidTexture && textures.erase(texture) != 0;
+        if (texture == InvalidTexture) {
+            return false;
+        }
+        for (auto it = texture_paths.begin(); it != texture_paths.end(); ++it) {
+            if (it->second == texture) {
+                texture_paths.erase(it);
+                break;
+            }
+        }
+        return textures.erase(texture) != 0;
     }
 
     bool sample_texture(TextureId texture, double u, double v,
+                        TextureAddressMode address_u,
+                        TextureAddressMode address_v,
                         uint32_t& rgb, double& alpha)
     {
         const auto it = textures.find(texture);
@@ -4354,8 +4383,15 @@ namespace Graphics {
         }
 
         const Texture& image = it->second;
-        u = std::clamp(u, 0.0, 1.0);
-        v = std::clamp(v, 0.0, 1.0);
+        const auto address = [](double coordinate, TextureAddressMode mode) {
+            if (mode == TextureAddressMode::Repeat) {
+                coordinate -= std::floor(coordinate);
+                return coordinate < 0.0 ? coordinate + 1.0 : coordinate;
+            }
+            return std::clamp(coordinate, 0.0, 1.0);
+        };
+        u = address(u, address_u);
+        v = address(v, address_v);
         const int x = std::min(image.width - 1,
             static_cast<int>(u * image.width));
         const int y = std::min(image.height - 1,
@@ -4606,6 +4642,8 @@ namespace Graphics {
 
                     ::Triangle3D& triangle = cached.triangles.back();
                     triangle.texture_id = mesh.material.texture;
+                    triangle.address_u = mesh.material.address_u;
+                    triangle.address_v = mesh.material.address_v;
                     triangle.textured = triangle.texture_id != Graphics::InvalidTexture &&
                                         mesh.uvs.size() == mesh.vertices.size();
 

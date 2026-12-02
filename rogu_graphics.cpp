@@ -120,7 +120,7 @@ private:
     size_t activeJobs;
 };
 
-ThreadPool pool(std::thread::hardware_concurrency());
+ThreadPool pool(THREAD_COUNT);
 
 
 
@@ -884,6 +884,9 @@ struct WindowBuffer{
         
         
         double det = (axcx*bycy-bxcx*aycy);
+        if (det == 0.0) {
+            return;
+        }
         
         int r1 = (col1 >> 16) & 0xff; // red
         int g1 = (col1 >> 8) & 0xff; // green
@@ -898,13 +901,11 @@ struct WindowBuffer{
         int b3 = col3  & 0xff;
         const bool flat_colour = col1 == col2 && col1 == col3;
         
-        double part1 = 0;
-        if (det!=0){part1 = bycy/det;}
+        double part1 = bycy/det;
         double part1B = bycy;
         int part2 = cxbx;
         
-        double part3 = 0;
-        if (det!=0){part3 = cyay/det;}
+        double part3 = cyay/det;
         double part3B = cyay;
         int part4 = axcx;
         
@@ -934,7 +935,12 @@ struct WindowBuffer{
             [&](int y, int xStart, int xEnd)
         {
             int screenY = h2 - y;
-            if ((screenY<0)||(screenY>=WIDTH)){
+            if ((screenY<0)||(screenY>=HEIGHT)){
+                return;
+            }
+            xStart = std::max(0, xStart);
+            xEnd = std::min(WIDTH, xEnd);
+            if (xStart >= xEnd) {
                 return;
             }
             int ypos = screenY * w;
@@ -967,18 +973,6 @@ struct WindowBuffer{
             for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
             {
                 
-                if (!flat_colour) {
-                    redstart+=red_xchange;
-                    bluestart+=blue_xchange;
-                    greenstart+=green_xchange;
-                }
-                zstart+=z_xchange;
-                if (x<0){
-                    continue;
-                }
-                if (x>=WIDTH){
-                    break;
-                };
                 z = zstart;
                 idx = ypos + x;
                 if (depthPass(idx, z))
@@ -996,6 +990,12 @@ struct WindowBuffer{
                             (uint32_t(red) << 16);
                     }
                 }
+                if (!flat_colour) {
+                    redstart+=red_xchange;
+                    bluestart+=blue_xchange;
+                    greenstart+=green_xchange;
+                }
+                zstart+=z_xchange;
             }
         });
     }
@@ -1067,17 +1067,17 @@ struct WindowBuffer{
             const int row = screenY * w;
 
             for (int x = xStart; x < xEnd; ++x) {
-                if (x >= 0 && x < WIDTH && z > 0.0) {
-                    const double inv_z = 1.0 / z;
-                    uint32_t rgb = 0;
-                    double alpha = 1.0;
-                    if (Graphics::sample_texture(
-                            texture_id, uoz * inv_z, voz * inv_z,
-                            address_u, address_v, rgb, alpha) &&
+                    if (x >= 0 && x < WIDTH && z > 0.0 &&
                         depthPass(row + x, z)) {
-                        colour_buffer[row + x] = rgb;
-                        z_buffer[row + x] = z;
-                    }
+                        const double inv_z = 1.0 / z;
+                        uint32_t rgb = 0;
+                        double alpha = 1.0;
+                        if (Graphics::sample_texture(
+                                texture_id, uoz * inv_z, voz * inv_z,
+                                address_u, address_v, rgb, alpha)) {
+                            colour_buffer[row + x] = rgb;
+                            z_buffer[row + x] = z;
+                        }
                 }
                 uoz += uoz_step;
                 voz += voz_step;
@@ -1236,7 +1236,10 @@ struct WindowBuffer{
         double cxbx = -bxcx;
         
         
-        int det = (axcx*bycy-bxcx*aycy);
+        double det = (axcx*bycy-bxcx*aycy);
+        if (det == 0.0) {
+            return;
+        }
         
         int r1 = (col1 >> 16) & 0xff; // red
         int g1 = (col1 >> 8) & 0xff; // green
@@ -1250,13 +1253,11 @@ struct WindowBuffer{
         int g3 = (col3 >> 8) & 0xff;
         int b3 = col3  & 0xff;
         
-        double part1 = 0;
-        if (det!=0){part1 = bycy/det;}
+        double part1 = bycy/det;
         double part1B = bycy;
         int part2 = cxbx;
         
-        double part3 = 0;
-        if (det!=0){part3 = cyay/det;}
+        double part3 = cyay/det;
         double part3B = cyay;
         int part4 = axcx;
         
@@ -1269,13 +1270,16 @@ struct WindowBuffer{
         {
             int y = ys[id];
             int screenY = h2 - y;
-            if ((screenY<0)||(screenY>=WIDTH)){
+            if ((screenY<0)||(screenY>=HEIGHT)){
                 continue;
             }
             int ypos = screenY * w;
 
-            int xStart = xs1[id];
-            int xEnd   = xs2[id];
+            int xStart = std::max(0, xs1[id]);
+            int xEnd   = std::min(WIDTH, xs2[id]);
+            if (xStart >= xEnd) {
+                continue;
+            }
             
             
             int part2B = part2*(y-C.y);
@@ -1300,16 +1304,6 @@ struct WindowBuffer{
             int idx;
             for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
             {                
-                redstart+=red_xchange;
-                bluestart+=blue_xchange;
-                greenstart+=green_xchange;
-                zstart+=z_xchange;
-                if (x<0){
-                    continue;
-                }
-                if (x>=WIDTH){
-                    break;
-                };
                 red = redstart;
                 blue = bluestart;
                 green = greenstart;
@@ -1325,6 +1319,10 @@ struct WindowBuffer{
                             (uint32_t(red) << 16);
                     }
                 }
+                redstart+=red_xchange;
+                bluestart+=blue_xchange;
+                greenstart+=green_xchange;
+                zstart+=z_xchange;
             }
         }
     }
@@ -1417,7 +1415,9 @@ Vec3 rotateVec(const Quaternion& q, const Vec3& v) {
     return {r.x, r.y, r.z};
 }
 double Vec3distance_circle(const Vec3 &a, const Vec3 &b) {
-    return std::sqrt((a.x - b.x)*(a.x - b.x) + (a.y - b.y)*(a.y - b.y));
+    return std::sqrt((a.x - b.x)*(a.x - b.x) +
+                     (a.y - b.y)*(a.y - b.y) +
+                     (a.z - b.z)*(a.z - b.z));
 }
 
 
@@ -2374,10 +2374,10 @@ struct Triangle3D{
             poly_swap.reserve(15);//2**4-1
             
             Plane nearPlane  {0, 0, 1, -CAMERA3D.nearPlane};
-            Plane leftPlane  {1, 0, 1, 0};
-            Plane rightPlane {-1, 0, 1, 0};
-            Plane topPlane   {0,-1, 1, 0};
-            Plane bottomPlane{0, 1, 1, 0};       
+            Plane leftPlane  {CAMERA3D.f, 0, 1, 0};
+            Plane rightPlane {-CAMERA3D.f, 0, 1, 0};
+            Plane topPlane   {0,-CAMERA3D.f, 1, 0};
+            Plane bottomPlane{0, CAMERA3D.f, 1, 0};
             
             clipPolygonAgainstPlane(poly, nearPlane, poly_swap);
             clipPolygonAgainstPlane(poly, leftPlane, poly_swap);
@@ -2582,6 +2582,7 @@ struct Mesh3D{
     double screen_radius;
     
     int clust_dist = 2;
+    bool use_point_cluster = false;
     uint64_t world_revision = 0;
     
     //canonical radius of the 1 x 1 cube is 0.0707107
@@ -2609,7 +2610,7 @@ struct Mesh3D{
             CAMERA3D.viewRot
         );
         
-        double world_radius = furthest_point_radius * scale;
+        world_radius = furthest_point_radius * scale;
         if (camCenter.z <= CAMERA3D.nearPlane){
             
             if (camCenter.z+world_radius <= CAMERA3D.nearPlane){
@@ -2619,29 +2620,36 @@ struct Mesh3D{
             return clust_dist+1;
         }
         
-        double screen_radius = CAMERA3D.f * half_W / camCenter.z;
+        screen_radius = CAMERA3D.f * half_W / camCenter.z;
 
         return world_radius * screen_radius;
     }
     
     
     bool is_mesh_radius_visible(){
+        use_point_cluster = false;
         Vec3 camCenter = worldToCameraMatrix(
             centre_position,
             CAMERA3D.position,
             CAMERA3D.viewRot
         );
 
-        double world_radius = furthest_point_radius * scale;
+        world_radius = furthest_point_radius * scale;
         if (camCenter.z + world_radius <= CAMERA3D.nearPlane) {
+            // The caller turns rejected meshes into point clusters.  A mesh
+            // fully behind the near plane must therefore have a zero-sized
+            // cluster rather than an uninitialized screen radius.
+            screen_radius = 0.0;
             return false;
         }
 
         double projected_depth = std::max(camCenter.z, CAMERA3D.nearPlane);
-        double projected_radius = world_radius * CAMERA3D.f * half_W / projected_depth;
+        screen_radius = CAMERA3D.f * half_W / projected_depth;
+        double projected_radius = world_radius * screen_radius;
 
         // Small meshes become point clusters instead of entering triangle work.
         if (camCenter.z > CAMERA3D.nearPlane && projected_radius <= clust_dist) {
+            use_point_cluster = true;
             return false;
         }
 
@@ -3006,8 +3014,8 @@ uint64_t create_mesh(std::string mesh_class, int tri_count){
     int tri_ID = 0;
     for (Triangle3D& tri : triangle_subset){
         Vec3 p1pos = {tri.point1.x,tri.point1.y,tri.point1.z};
-        Vec3 p2pos = {tri.point1.x,tri.point1.y,tri.point1.z};
-        Vec3 p3pos = {tri.point1.x,tri.point1.y,tri.point1.z};
+        Vec3 p2pos = {tri.point2.x,tri.point2.y,tri.point2.z};
+        Vec3 p3pos = {tri.point3.x,tri.point3.y,tri.point3.z};
         double d1 = Vec3distance_circle(centre_position,p1pos);
         if (d1>furthest_distance){
             furthest_distance=d1;
@@ -3025,7 +3033,7 @@ uint64_t create_mesh(std::string mesh_class, int tri_count){
     new_mesh.furthest_point_radius = furthest_distance;
     
     new_mesh.centre_position = centre_position;
-    new_mesh.orientation = Quaternion{0,0,0,1};
+    new_mesh.orientation = Quaternion::identity();
     
     meshes.push_back(new_mesh);
     
@@ -3240,8 +3248,8 @@ int render_2d_RECT(int x, int y, int w, int h, std::tuple<int,int,int> col){
     int g;
     int b;
     std::tie(r,g,b) = col;
-    for (int xpos=x;xpos<w;xpos++){
-        for (int ypos=y;ypos<h;ypos++){
+    for (int xpos=x;xpos<x+w;xpos++){
+        for (int ypos=y;ypos<y+h;ypos++){
             WINDOWBUFFER.drawUI(xpos,ypos,r,g,b);
         }   
     }
@@ -3588,7 +3596,12 @@ int renderScene(){
                 Mesh3D* mesh = &meshes[i];
                 mesh->mesh_ID = i;
                 if (!mesh->is_mesh_radius_visible()) {
-                    local_invisible_meshes.push_back(i);
+                    // A false visibility result can mean either "tiny" or
+                    // "off-screen". Only the tiny case should become a
+                    // point cluster; off-screen meshes must be discarded.
+                    if (mesh->use_point_cluster) {
+                        local_invisible_meshes.push_back(i);
+                    }
                 }else{
                     for (int curr_index = mesh->start_index; curr_index<=mesh->end_index;curr_index++){
                         

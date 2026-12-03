@@ -3764,7 +3764,9 @@ int renderScene(){
             mesh_clust.x = inv_mesh.centre_position.x;
             mesh_clust.y = inv_mesh.centre_position.y;
             mesh_clust.z = inv_mesh.centre_position.z;
-            mesh_clust.size = inv_mesh.world_radius * inv_mesh.screen_radius; 
+            // size is normalized here because Point3D::load_render converts
+            // no_resize sizes to pixels using WIDTH / 20.
+            mesh_clust.size = inv_mesh.world_radius * inv_mesh.screen_radius * 20.0 / WIDTH;
             mesh_clust.no_resize = true;
             std::tie(mesh_clust.r,mesh_clust.g,mesh_clust.b,mesh_clust.a) = inv_mesh.average_col;
             temp_mesh_points.push_back(mesh_clust);

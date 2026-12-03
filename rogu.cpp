@@ -4,9 +4,12 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <algorithm>
+#include <cstdlib>
 
 //NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32
 //PRF: Compile with g++ -O3 -DNDEBUG -DENABLE_RASTER_PROFILING=1 -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu_profile.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
+//BENCH: Run rogu.exe --benchmark [frames] for a fixed-scene median/p95 render benchmark.
 // -------------------------
 // GAME STATE
 // -------------------------
@@ -162,7 +165,7 @@ void build_benchmark_scene()
     // geometry into point clusters.
     constexpr int cubes_x = 50;
     constexpr int cubes_y = 20;
-    constexpr int depth_layers = 20;
+    constexpr int depth_layers = 50;
 
     for (int depth = 0; depth < depth_layers; ++depth) {
         for (int y = 0; y < cubes_y; ++y) {
@@ -269,13 +272,68 @@ void render_game()
 // MAIN
 // -------------------------
 
-int main()
+int run_benchmark(int frame_count)
+{
+    constexpr int warmup_frames = 60;
+    using Clock = std::chrono::steady_clock;
+    std::vector<double> render_ms;
+    render_ms.reserve(static_cast<size_t>(frame_count));
+    std::vector<uint64_t> hashes;
+    hashes.reserve(5);
+
+    for (int frame = 0; frame < warmup_frames + frame_count; ++frame) {
+        Graphics::poll_events();
+        if (Graphics::should_close()) {
+            return 1;
+        }
+
+        Graphics::begin_frame();
+        const auto render_start = Clock::now();
+        render_game();
+        const auto render_end = Clock::now();
+        Graphics::present();
+
+        if (frame >= warmup_frames) {
+            render_ms.push_back(std::chrono::duration<double, std::milli>(
+                render_end - render_start).count());
+            if (hashes.size() < 5) {
+                hashes.push_back(Graphics::framebuffer_hash());
+            }
+        }
+    }
+
+    std::sort(render_ms.begin(), render_ms.end());
+    const size_t median_index = render_ms.size() / 2;
+    const size_t p95_index = (render_ms.size() * 95 + 99) / 100 - 1;
+    std::cout << "benchmark: frames=" << render_ms.size()
+              << " median_render=" << render_ms[median_index] << " ms"
+              << " p95_render=" << render_ms[p95_index] << " ms\n";
+    std::cout << "benchmark: golden_hashes=";
+    for (size_t i = 0; i < hashes.size(); ++i) {
+        if (i != 0) std::cout << "/";
+        std::cout << std::hex << hashes[i] << std::dec;
+    }
+    std::cout << "\n";
+    return 0;
+}
+
+int main(int argc, char** argv)
 {
     if (!Graphics::init()) {
         return 1;
     }
 
     build_benchmark_scene();
+
+    if (argc >= 2 && std::string(argv[1]) == "--benchmark") {
+        int frame_count = 600;
+        if (argc >= 3) {
+            frame_count = std::max(1, std::atoi(argv[2]));
+        }
+        const int result = run_benchmark(frame_count);
+        Graphics::shutdown();
+        return result;
+    }
 
     bool running = true;
     using Clock = std::chrono::high_resolution_clock;

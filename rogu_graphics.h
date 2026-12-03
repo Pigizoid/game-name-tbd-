@@ -151,6 +151,7 @@ namespace Graphics {
 
     void begin_frame();
     void render(const RenderList& render_list);
+    uint64_t framebuffer_hash();
     void present();
 
     void shutdown();

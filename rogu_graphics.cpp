@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <cstdint>
+#include <climits>
 #include <algorithm>
 
 #include <thread>
@@ -24,6 +25,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <functional>
+#include <atomic>
 
 
 
@@ -47,6 +49,7 @@ struct RasterCounters {
 };
 
 RasterCounters RASTER_COUNTERS;
+thread_local RasterCounters* ACTIVE_RASTER_COUNTERS = nullptr;
 
 class ThreadPool { 
 public:
@@ -153,6 +156,8 @@ std::chrono::high_resolution_clock::time_point LASTTIME_FRAME;
 
 static const int WIDTH  = 800;
 static const int HEIGHT = 800;
+constexpr int RASTER_BAND_COUNT = 64;
+constexpr int RASTER_BAND_HEIGHT = (HEIGHT + RASTER_BAND_COUNT - 1) / RASTER_BAND_COUNT;
 
 static const double half_W = 0.5*WIDTH;
 static const double half_H = 0.5*HEIGHT;
@@ -399,6 +404,7 @@ void for_each_scanline(
     int intermediate_y, int intermediate_x,
     int ending_y, int ending_x,
     bool cross,
+    int row_lo, int row_hi,
     ScanlineFn&& scanline)
 {
     double x_pos1 = starting_x;
@@ -410,7 +416,9 @@ void for_each_scanline(
         if (cross) {
             std::swap(x1, x2);
         }
-        scanline(y, x1, x2);
+        if (y >= row_lo && y < row_hi) {
+            scanline(y, x1, x2);
+        }
         x_pos1 += dm1;
         x_pos2 += dm2;
     }
@@ -422,7 +430,9 @@ void for_each_scanline(
         if (cross) {
             std::swap(x1, x2);
         }
-        scanline(y, x1, x2);
+        if (y >= row_lo && y < row_hi) {
+            scanline(y, x1, x2);
+        }
         x_pos1 += dm1;
         x_pos2 += dm3;
     }
@@ -481,14 +491,14 @@ struct WindowBuffer{
     
     inline bool depthPass(int idx, double z_distance){
 #if ENABLE_RASTER_PROFILING
-        if (RASTER_COUNTERS.active) {
-            ++RASTER_COUNTERS.depth_tests;
+        if (RASTER_COUNTERS.active && ACTIVE_RASTER_COUNTERS != nullptr) {
+            ++ACTIVE_RASTER_COUNTERS->depth_tests;
         }
 #endif
         const bool passed = z_distance >= z_buffer[idx];
 #if ENABLE_RASTER_PROFILING
-        if (RASTER_COUNTERS.active && passed) {
-            ++RASTER_COUNTERS.depth_passes;
+        if (RASTER_COUNTERS.active && passed && ACTIVE_RASTER_COUNTERS != nullptr) {
+            ++ACTIVE_RASTER_COUNTERS->depth_passes;
         }
 #endif
         return passed;
@@ -871,6 +881,7 @@ struct WindowBuffer{
         int &intermediate_y, int &intermediate_x,
         int &ending_y, int &ending_x,
         bool &cross,
+        int row_lo, int row_hi,
         Vec3 A, uint32_t col1, double transparencyA,
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
@@ -915,7 +926,7 @@ struct WindowBuffer{
         double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
 
 #if ENABLE_RASTER_PROFILING
-        if (RASTER_COUNTERS.active) {
+        if (RASTER_COUNTERS.active && ACTIVE_RASTER_COUNTERS != nullptr) {
             const double area = std::abs(
                 (B.x - A.x) * (C.y - A.y) -
                 (B.y - A.y) * (C.x - A.x)) * 0.5;
@@ -923,7 +934,7 @@ struct WindowBuffer{
                 : area < 16.0 ? 1
                 : area < 64.0 ? 2
                 : area < 256.0 ? 3 : 4;
-            ++RASTER_COUNTERS.triangle_area_buckets[area_bucket];
+            ++ACTIVE_RASTER_COUNTERS->triangle_area_buckets[area_bucket];
         }
 #endif
 
@@ -932,6 +943,7 @@ struct WindowBuffer{
             intermediate_y, intermediate_x,
             ending_y, ending_x,
             cross,
+            row_lo, row_hi,
             [&](int y, int xStart, int xEnd)
         {
             int screenY = h2 - y;
@@ -946,11 +958,11 @@ struct WindowBuffer{
             int ypos = screenY * w;
 
 #if ENABLE_RASTER_PROFILING
-            if (RASTER_COUNTERS.active) {
+            if (RASTER_COUNTERS.active && ACTIVE_RASTER_COUNTERS != nullptr) {
                 const int clipped_start = std::max(0, xStart);
                 const int clipped_end = std::min(WIDTH, xEnd);
                 if (clipped_end > clipped_start) {
-                    RASTER_COUNTERS.span_pixels += clipped_end - clipped_start;
+                    ACTIVE_RASTER_COUNTERS->span_pixels += clipped_end - clipped_start;
                 }
             }
 #endif
@@ -1006,6 +1018,7 @@ struct WindowBuffer{
         int &intermediate_y, int &intermediate_x,
         int &ending_y, int &ending_x,
         bool &cross,
+        int row_lo, int row_hi,
         Vec3 A, UV2 uvA,
         Vec3 B, UV2 uvB,
         Vec3 C, UV2 uvC,
@@ -1045,6 +1058,7 @@ struct WindowBuffer{
             intermediate_y, intermediate_x,
             ending_y, ending_x,
             cross,
+            row_lo, row_hi,
             [&](int y, int xStart, int xEnd)
         {
             const int screenY = h2 - y;
@@ -1092,6 +1106,7 @@ struct WindowBuffer{
         int &intermediate_y, int &intermediate_x,
         int &ending_y, int &ending_x,
         bool &cross,
+        int row_lo, int row_hi,
         Vec3 A, uint32_t col1, double transparencyA,
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
@@ -1149,7 +1164,7 @@ struct WindowBuffer{
         {
             int y = ys[id];
             int screenY = h2 - y;
-            if ((screenY<0)||(screenY>=WIDTH)){
+            if (y < row_lo || y >= row_hi || (screenY<0)||(screenY>=WIDTH)){
                 continue;
             }
             int ypos = screenY * w;
@@ -1216,6 +1231,7 @@ struct WindowBuffer{
         int &intermediate_y, int &intermediate_x,
         int &ending_y, int &ending_x,
         bool &cross,
+        int row_lo, int row_hi,
         Vec3 A, uint32_t col1, double transparencyA,
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
@@ -1270,7 +1286,7 @@ struct WindowBuffer{
         {
             int y = ys[id];
             int screenY = h2 - y;
-            if ((screenY<0)||(screenY>=HEIGHT)){
+            if (y < row_lo || y >= row_hi || (screenY<0)||(screenY>=HEIGHT)){
                 continue;
             }
             int ypos = screenY * w;
@@ -2129,6 +2145,37 @@ struct rastered_Tri{
     UV2 uv_C;
 };
 
+struct BandRasterWork {
+    int triangle_id;
+    int raster_record_index = -1;
+};
+
+struct RasterRec {
+    double dm1;
+    double dm2;
+    double dm3;
+    int starting_y;
+    int starting_x;
+    int intermediate_y;
+    int intermediate_x;
+    int ending_y;
+    int ending_x;
+    bool cross;
+    Vec3 point_A;
+    Vec3 point_B;
+    Vec3 point_C;
+    uint32_t col_A;
+    uint32_t col_B;
+    uint32_t col_C;
+};
+
+struct WorkerRasterBins {
+    alignas(64) std::vector<BandRasterWork> bands[RASTER_BAND_COUNT];
+    std::vector<RasterRec> records;
+    uint64_t opaque_triangles = 0;
+    uint64_t raster_subtriangles = 0;
+};
+
 
 struct Plane {
     double a, b, c, d;  // plane equation: ax + by + cz + d = 0
@@ -2173,6 +2220,8 @@ struct Triangle3D{
     
     double close_point;
     double far_point;
+    int top_y;
+    int bottom_y;
     
     uint32_t ID;
     Graphics::TextureId texture_id = Graphics::InvalidTexture;
@@ -2358,7 +2407,9 @@ struct Triangle3D{
         
         close_point = std::max({A.z,B.z,C.z});
         far_point = std::min({A.z,B.z,C.z});
-        
+        top_y = int(std::min({p0.y, p1.y, p2.y}));
+        bottom_y = int(std::max({p0.y, p1.y, p2.y}));
+
         std::vector<ClipVertex> poly;
         poly.reserve(15);
         poly.emplace_back(ClipVertex{A,{point1.u, point1.v},point1.r, point1.g, point1.b, point1.a});
@@ -2472,7 +2523,7 @@ struct Triangle3D{
         //*/visible = false;
     }
     
-    void render(){
+    void render(int row_lo = INT_MIN, int row_hi = INT_MAX){
         
         auto drawFn = filled
             ? ( get_transparency() ? &WindowBuffer::drawTriangle : &WindowBuffer::drawTriangle_transparent)
@@ -2495,6 +2546,7 @@ struct Triangle3D{
                     tri_poly.ending_y,
                     tri_poly.ending_x,
                     tri_poly.cross,
+                    row_lo, row_hi,
                     tri_poly.point_A, tri_poly.col_A, tri_poly.transparencyA,
                     tri_poly.point_B, tri_poly.col_B, tri_poly.transparencyB,
                     tri_poly.point_C, tri_poly.col_C, tri_poly.transparencyC
@@ -2514,6 +2566,7 @@ struct Triangle3D{
                     tri_poly.ending_y,
                     tri_poly.ending_x,
                     tri_poly.cross,
+                    row_lo, row_hi,
                     tri_poly.point_A, tri_poly.uv_A,
                     tri_poly.point_B, tri_poly.uv_B,
                     tri_poly.point_C, tri_poly.uv_C,
@@ -2535,6 +2588,7 @@ struct Triangle3D{
                 tri_poly.ending_y,
                 tri_poly.ending_x,
                 tri_poly.cross,
+                row_lo, row_hi,
                 tri_poly.point_A, tri_poly.col_A, tri_poly.transparencyA,
                 tri_poly.point_B, tri_poly.col_B, tri_poly.transparencyB,
                 tri_poly.point_C, tri_poly.col_C, tri_poly.transparencyC
@@ -2544,7 +2598,7 @@ struct Triangle3D{
         //int pause;std::cin>>pause;
         
     }
-    
+
 };
 std::vector<Triangle3D> triangles;
 
@@ -3300,6 +3354,10 @@ struct RenderProfile {
     uint64_t raster_depth_passes = 0;
     uint64_t grid_candidates = 0;
     uint64_t area_buckets[5] = {};
+    double band_build_ms = 0.0;
+    double band_total_ms = 0.0;
+    double band_ms[RASTER_BAND_COUNT] = {};
+    uint64_t band_work[RASTER_BAND_COUNT] = {};
     std::chrono::steady_clock::time_point report_start = std::chrono::steady_clock::now();
 };
 
@@ -3342,7 +3400,19 @@ void report_render_profile(uint64_t visible_meshes,
               << " span_pixels=" << RENDER_PROFILE.raster_span_pixels / frame_count
               << " depth_tests=" << RENDER_PROFILE.raster_depth_tests / frame_count
               << " writes=" << RENDER_PROFILE.raster_depth_passes / frame_count
-              << "\n";
+              << " band_build=" << RENDER_PROFILE.band_build_ms / frame_count << " ms"
+              << " bands=" << RENDER_PROFILE.band_total_ms / frame_count << " ms"
+              << " band_ms=";
+    for (int band = 0; band < RASTER_BAND_COUNT; ++band) {
+        if (band != 0) std::cout << "/";
+        std::cout << RENDER_PROFILE.band_ms[band] / frame_count;
+    }
+    std::cout << " band_work=";
+    for (int band = 0; band < RASTER_BAND_COUNT; ++band) {
+        if (band != 0) std::cout << "/";
+        std::cout << RENDER_PROFILE.band_work[band] / frame_count;
+    }
+    std::cout << "\n";
 
     RENDER_PROFILE = RenderProfile{};
     RENDER_PROFILE.report_start = now;
@@ -3543,6 +3613,8 @@ int renderScene(){
     static std::vector<Point3D*> temp_triangle_points;
     static std::vector<std::vector<Point3D*>> visiblePerThread_clustpoints(THREAD_COUNT);
     static std::vector<int> transparent_tris_indexes;
+    static std::vector<std::vector<int>> transparentPerThread_triangles(THREAD_COUNT);
+    static std::vector<WorkerRasterBins> raster_bins(THREAD_COUNT);
     static std::vector<int> transparent_point_clusters_indexes;
     static std::vector<std::vector<Line3D*>> visiblePerThread_lines(THREAD_COUNT);
     static std::vector<Line3D> accumulate_merge_lines(THREAD_COUNT);
@@ -3567,6 +3639,13 @@ int renderScene(){
         visiblePerThread_clustpoints[t].clear();
         visiblePerThread_lines[t].clear();
         visiblePerThread_points[t].clear();
+        transparentPerThread_triangles[t].clear();
+        raster_bins[t].opaque_triangles = 0;
+        raster_bins[t].raster_subtriangles = 0;
+        raster_bins[t].records.clear();
+        for (auto& band : raster_bins[t].bands) {
+            band.clear();
+        }
         accumulate_merge_lines[t] = Line3D{};
     }
 
@@ -3589,6 +3668,8 @@ int renderScene(){
             
             std::vector<int>& local_point_clusters = scratch_triangle_points[m];
             std::vector<int>& local_indexes = scratch_triangle_indexes[m];
+            std::vector<int>& local_transparent = transparentPerThread_triangles[m];
+            WorkerRasterBins& local_bins = raster_bins[m];
             
 
             for (int candidate = start; candidate < end; ++candidate) {
@@ -3619,6 +3700,51 @@ int renderScene(){
                                 local_point_clusters.push_back(curr_index);
                             }else{
                                 local_indexes.push_back(curr_index);
+                                if (tri->get_transparency()) {
+                                    ++local_bins.opaque_triangles;
+                                    local_bins.raster_subtriangles += tri->rstr_count;
+                                    const int top_y = std::clamp(tri->top_y, 0, HEIGHT - 1);
+                                    const int bottom_y = std::clamp(tri->bottom_y, 1, HEIGHT);
+                                    const int first_band = top_y / RASTER_BAND_HEIGHT;
+                                    const int last_band = std::min(
+                                        RASTER_BAND_COUNT - 1,
+                                        (bottom_y - 1) / RASTER_BAND_HEIGHT);
+                                    if (tri->filled && !tri->textured) {
+                                        for (int subtriangle = 0;
+                                             subtriangle < tri->rstr_count;
+                                             ++subtriangle) {
+                                            const rastered_Tri& source =
+                                                tri->rastered_tris[subtriangle];
+                                            const int record_index =
+                                                static_cast<int>(local_bins.records.size());
+                                            local_bins.records.push_back(RasterRec{
+                                                source.dm1, source.dm2, source.dm3,
+                                                source.starting_y, source.starting_x,
+                                                source.intermediate_y, source.intermediate_x,
+                                                source.ending_y, source.ending_x,
+                                                source.cross,
+                                                source.point_A, source.point_B, source.point_C,
+                                                source.col_A, source.col_B, source.col_C
+                                            });
+                                            const BandRasterWork work{
+                                                curr_index, record_index};
+                                            for (int band = first_band;
+                                                 band <= last_band;
+                                                 ++band) {
+                                                local_bins.bands[band].push_back(work);
+                                            }
+                                        }
+                                    } else {
+                                        const BandRasterWork work{curr_index, -1};
+                                        for (int band = first_band;
+                                             band <= last_band;
+                                             ++band) {
+                                            local_bins.bands[band].push_back(work);
+                                        }
+                                    }
+                                } else {
+                                    local_transparent.push_back(curr_index);
+                                }
                             }
                         }
                         
@@ -3654,22 +3780,91 @@ int renderScene(){
 #if ENABLE_RASTER_PROFILING
     RASTER_COUNTERS.active = true;
 #endif
-    
+
+    const auto band_build_start = std::chrono::steady_clock::now();
     for (int m = 0; m < int(THREAD_COUNT); ++m) {
-        for (int tri_ID : visiblePerThread_triangle_indexes[m]) {
-            Triangle3D& tri = triangles[tri_ID];
-             if (tri.visible){
-                if (tri.get_transparency()){
-                    number_of_triangles++;
-                    raster_subtriangles += tri.rstr_count;
-                    tri.render();
-                }else{
-                    transparent_tris_indexes.push_back(tri.ID); //ID always matches position in list
+        number_of_triangles += static_cast<int>(raster_bins[m].opaque_triangles);
+        raster_subtriangles += raster_bins[m].raster_subtriangles;
+        transparent_tris_indexes.insert(
+            transparent_tris_indexes.end(),
+            transparentPerThread_triangles[m].begin(),
+            transparentPerThread_triangles[m].end());
+    }
+    
+    const auto band_build_end = std::chrono::steady_clock::now();
+#if ENABLE_RASTER_PROFILING
+    RENDER_PROFILE.band_build_ms +=
+        std::chrono::duration<double, std::milli>(band_build_end - band_build_start).count();
+#endif
+
+    std::vector<RasterCounters> band_counters(RASTER_BAND_COUNT);
+    double band_ms[RASTER_BAND_COUNT] = {};
+    uint64_t band_work_counts[RASTER_BAND_COUNT] = {};
+    const auto band_total_start = std::chrono::steady_clock::now();
+    std::atomic<int> next_band{0};
+    for (unsigned int worker = 0; worker < THREAD_COUNT; ++worker) {
+        pool.enqueue([&]() {
+            for (int band = next_band.fetch_add(1, std::memory_order_relaxed);
+                 band < RASTER_BAND_COUNT;
+                 band = next_band.fetch_add(1, std::memory_order_relaxed)) {
+                const auto band_start = std::chrono::steady_clock::now();
+                band_work_counts[band] = 0;
+#if ENABLE_RASTER_PROFILING
+                band_counters[band].active = true;
+                ACTIVE_RASTER_COUNTERS = &band_counters[band];
+#endif
+                const int row_lo = band * RASTER_BAND_HEIGHT;
+                const int row_hi = std::min(HEIGHT, row_lo + RASTER_BAND_HEIGHT);
+                for (int worker = 0; worker < int(THREAD_COUNT); ++worker) {
+                    const auto& work_list = raster_bins[worker].bands[band];
+                    band_work_counts[band] += work_list.size();
+                    for (const BandRasterWork& work : work_list) {
+                        if (work.raster_record_index >= 0) {
+                            RasterRec& record =
+                                raster_bins[worker].records[work.raster_record_index];
+                            WINDOWBUFFER.drawTriangle(
+                                record.dm1, record.dm2, record.dm3,
+                                record.starting_y, record.starting_x,
+                                record.intermediate_y, record.intermediate_x,
+                                record.ending_y, record.ending_x,
+                                record.cross, row_lo, row_hi,
+                                record.point_A, record.col_A, 1.0,
+                                record.point_B, record.col_B, 1.0,
+                                record.point_C, record.col_C, 1.0);
+                        } else {
+                            triangles[work.triangle_id].render(row_lo, row_hi);
+                        }
+                    }
                 }
+#if ENABLE_RASTER_PROFILING
+                ACTIVE_RASTER_COUNTERS = nullptr;
+                band_counters[band].active = false;
+#endif
+                const auto band_end = std::chrono::steady_clock::now();
+                band_ms[band] =
+                    std::chrono::duration<double, std::milli>(band_end - band_start).count();
             }
+        });
+    }
+    pool.wait();
+    const auto band_total_end = std::chrono::steady_clock::now();
+    const double band_total_ms =
+        std::chrono::duration<double, std::milli>(band_total_end - band_total_start).count();
+
+#if ENABLE_RASTER_PROFILING
+    RENDER_PROFILE.band_total_ms += band_total_ms;
+    for (int band = 0; band < RASTER_BAND_COUNT; ++band) {
+        RENDER_PROFILE.band_ms[band] += band_ms[band];
+        RENDER_PROFILE.band_work[band] += band_work_counts[band];
+    }
+    for (const RasterCounters& counters : band_counters) {
+        RASTER_COUNTERS.span_pixels += counters.span_pixels;
+        RASTER_COUNTERS.depth_tests += counters.depth_tests;
+        RASTER_COUNTERS.depth_passes += counters.depth_passes;
+        for (int i = 0; i < 5; ++i) {
+            RASTER_COUNTERS.triangle_area_buckets[i] += counters.triangle_area_buckets[i];
         }
     }
-#if ENABLE_RASTER_PROFILING
     RASTER_COUNTERS.active = false;
     RENDER_PROFILE.raster_triangles += number_of_triangles;
     RENDER_PROFILE.raster_subtriangles += raster_subtriangles;
@@ -4792,6 +4987,26 @@ namespace Graphics {
         }
 
         ::renderScene();
+    }
+
+    uint64_t framebuffer_hash()
+    {
+        // FNV-1a over the rendered colour buffer. This is intentionally a
+        // read-only diagnostic API for the fixed-scene benchmark; depth and
+        // transparency scratch buffers are not part of the visible image.
+        constexpr uint64_t offset_basis = 14695981039346656037ull;
+        constexpr uint64_t prime = 1099511628211ull;
+        uint64_t hash = offset_basis;
+        const size_t pixel_count = static_cast<size_t>(WIDTH) * HEIGHT;
+        for (size_t i = 0; i < pixel_count; ++i) {
+            uint32_t pixel = WINDOWBUFFER.colour_buffer[i];
+            for (int byte = 0; byte < 4; ++byte) {
+                hash ^= static_cast<uint8_t>(pixel & 0xffu);
+                hash *= prime;
+                pixel >>= 8;
+            }
+        }
+        return hash;
     }
 
     void present()

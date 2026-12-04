@@ -10,6 +10,7 @@
 //NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32
 //PRF: Compile with g++ -O3 -DNDEBUG -DENABLE_RASTER_PROFILING=1 -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu_profile.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
 //BENCH: Run rogu.exe --benchmark [frames] for a fixed-scene median/p95 render benchmark.
+//      Run rogu.exe --benchmark-dynamic [frames] to animate the existing 10% test set.
 // -------------------------
 // GAME STATE
 // -------------------------
@@ -272,7 +273,7 @@ void render_game()
 // MAIN
 // -------------------------
 
-int run_benchmark(int frame_count)
+int run_benchmark(int frame_count, bool animate)
 {
     constexpr int warmup_frames = 60;
     using Clock = std::chrono::steady_clock;
@@ -287,6 +288,9 @@ int run_benchmark(int frame_count)
             return 1;
         }
 
+        if (animate) {
+            update_game();
+        }
         Graphics::begin_frame();
         const auto render_start = Clock::now();
         render_game();
@@ -325,12 +329,14 @@ int main(int argc, char** argv)
 
     build_benchmark_scene();
 
-    if (argc >= 2 && std::string(argv[1]) == "--benchmark") {
+    if (argc >= 2 && (std::string(argv[1]) == "--benchmark" ||
+                      std::string(argv[1]) == "--benchmark-dynamic")) {
         int frame_count = 600;
         if (argc >= 3) {
             frame_count = std::max(1, std::atoi(argv[2]));
         }
-        const int result = run_benchmark(frame_count);
+        const int result = run_benchmark(frame_count,
+            std::string(argv[1]) == "--benchmark-dynamic");
         Graphics::shutdown();
         return result;
     }

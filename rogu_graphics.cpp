@@ -51,6 +51,28 @@ struct RasterCounters {
 RasterCounters RASTER_COUNTERS;
 thread_local RasterCounters* ACTIVE_RASTER_COUNTERS = nullptr;
 
+// Setup profiling is intentionally coarse-grained: these counters are used to
+// find the expensive loops before making any rendering changes.
+struct SetupProfile {
+    double render_list_ms = 0.0;
+    double grid_ms = 0.0;
+    double worker_setup_ms = 0.0;
+    double worker_wait_ms = 0.0;
+    double merge_ms = 0.0;
+    uint64_t render_list_full_rebuilds = 0;
+    uint64_t render_list_dirty_items = 0;
+    uint64_t grid_rebuilds = 0;
+    uint64_t grid_dirty_meshes = 0;
+    uint64_t grid_unchanged_meshes = 0;
+    uint64_t candidate_meshes = 0;
+    uint64_t candidate_triangles = 0;
+    uint64_t prepared_triangles = 0;
+    uint64_t visible_triangles = 0;
+    uint64_t band_assignments = 0;
+};
+
+SetupProfile SETUP_PROFILE;
+
 class ThreadPool { 
 public:
     ThreadPool(size_t numThreads) : stop(false), activeJobs(0) {
@@ -3412,10 +3434,27 @@ void report_render_profile(uint64_t visible_meshes,
         if (band != 0) std::cout << "/";
         std::cout << RENDER_PROFILE.band_work[band] / frame_count;
     }
-    std::cout << "\n";
+    std::cout << "\n"
+              << "setup-detail: render_list=" << SETUP_PROFILE.render_list_ms / frame_count << " ms"
+              << " grid=" << SETUP_PROFILE.grid_ms / frame_count << " ms"
+              << " worker_setup=" << SETUP_PROFILE.worker_setup_ms / frame_count << " ms"
+              << " worker_wait=" << SETUP_PROFILE.worker_wait_ms / frame_count << " ms"
+              << " merge=" << SETUP_PROFILE.merge_ms / frame_count << " ms"
+              << " full_rebuilds=" << SETUP_PROFILE.render_list_full_rebuilds / frame_count
+              << " dirty_items=" << SETUP_PROFILE.render_list_dirty_items / frame_count
+              << " grid_rebuilds=" << SETUP_PROFILE.grid_rebuilds / frame_count
+              << " grid_dirty_meshes=" << SETUP_PROFILE.grid_dirty_meshes / frame_count
+              << " grid_unchanged_meshes=" << SETUP_PROFILE.grid_unchanged_meshes / frame_count
+              << " candidates=" << SETUP_PROFILE.candidate_meshes / frame_count
+              << " candidate_triangles=" << SETUP_PROFILE.candidate_triangles / frame_count
+              << " prepared=" << SETUP_PROFILE.prepared_triangles / frame_count
+              << " visible=" << SETUP_PROFILE.visible_triangles / frame_count
+              << " band_assignments=" << SETUP_PROFILE.band_assignments / frame_count
+              << "\n";
 
     RENDER_PROFILE = RenderProfile{};
     RENDER_PROFILE.report_start = now;
+    SETUP_PROFILE = SetupProfile{};
 }
 
 struct MeshSpatialGrid {
@@ -3499,6 +3538,7 @@ struct MeshSpatialGrid {
 
     void rebuild()
     {
+        ++SETUP_PROFILE.grid_rebuilds;
         cell_lookup.clear();
         cells.clear();
         mesh_cell_keys.clear();
@@ -3518,6 +3558,38 @@ struct MeshSpatialGrid {
             return;
         }
         for (int mesh_id : mesh_scene_dirty_ids) {
+            ++SETUP_PROFILE.grid_dirty_meshes;
+            const Mesh3D& mesh = meshes[mesh_id];
+            const double radius = mesh.furthest_point_radius * mesh.scale;
+            const int min_x = coordinate(mesh.centre_position.x - radius);
+            const int max_x = coordinate(mesh.centre_position.x + radius);
+            const int min_y = coordinate(mesh.centre_position.y - radius);
+            const int max_y = coordinate(mesh.centre_position.y + radius);
+            const int min_z = coordinate(mesh.centre_position.z - radius);
+            const int max_z = coordinate(mesh.centre_position.z + radius);
+            std::vector<uint64_t> new_keys;
+            new_keys.reserve(static_cast<size_t>(max_x - min_x + 1) *
+                             static_cast<size_t>(max_y - min_y + 1) *
+                             static_cast<size_t>(max_z - min_z + 1));
+            for (int z = min_z; z <= max_z; ++z) {
+                for (int y = min_y; y <= max_y; ++y) {
+                    for (int x = min_x; x <= max_x; ++x) {
+                        new_keys.push_back(key(x, y, z));
+                    }
+                }
+            }
+            if (new_keys == mesh_cell_keys[mesh_id]) {
+                ++SETUP_PROFILE.grid_unchanged_meshes;
+                for (uint64_t cell_key : new_keys) {
+                    auto it = cell_lookup.find(cell_key);
+                    if (it != cell_lookup.end()) {
+                        cells[it->second].radius = std::max(
+                            cells[it->second].radius,
+                            CELL_SIZE * std::sqrt(3.0) * 0.5 + radius);
+                    }
+                }
+                continue;
+            }
             remove_mesh(mesh_id);
             add_mesh(mesh_id);
         }
@@ -3622,30 +3694,51 @@ int renderScene(){
     static std::vector<int> transparent_points_indexes;
     static std::vector<int> candidate_meshes;
     static MeshSpatialGrid spatial_grid;
+    static std::vector<uint64_t> worker_candidate_triangles(THREAD_COUNT);
+    static std::vector<uint64_t> worker_prepared_triangles(THREAD_COUNT);
+    static std::vector<uint64_t> worker_visible_triangles(THREAD_COUNT);
+    static uint64_t cached_setup_generation = UINT64_MAX;
+    static uint64_t cached_setup_camera_revision = UINT64_MAX;
 
-    temp_mesh_points.clear();
+    const auto grid_start = std::chrono::steady_clock::now();
     temp_triangle_points.clear();
-    transparent_tris_indexes.clear();
     transparent_point_clusters_indexes.clear();
     transparent_points_indexes.clear();
     spatial_grid.collect_candidates(candidate_meshes);
+    SETUP_PROFILE.grid_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - grid_start).count();
 #if ENABLE_RASTER_PROFILING
     RENDER_PROFILE.grid_candidates += candidate_meshes.size();
 #endif
+    SETUP_PROFILE.candidate_meshes += candidate_meshes.size();
+    const bool reuse_setup = cached_setup_generation == mesh_scene_generation &&
+                             cached_setup_camera_revision == camera_projection_revision;
+    if (!reuse_setup) {
+        temp_mesh_points.clear();
+        transparent_tris_indexes.clear();
+        for (int t = 0; t < int(THREAD_COUNT); ++t) {
+            worker_candidate_triangles[t] = 0;
+            worker_prepared_triangles[t] = 0;
+            worker_visible_triangles[t] = 0;
+            invisiblePerThread_meshes[t].clear();
+            visiblePerThread_triangle_points[t].clear();
+            visiblePerThread_triangle_indexes[t].clear();
+            transparentPerThread_triangles[t].clear();
+            raster_bins[t].opaque_triangles = 0;
+            raster_bins[t].raster_subtriangles = 0;
+            raster_bins[t].records.clear();
+            for (auto& band : raster_bins[t].bands) {
+                band.clear();
+            }
+        }
+    }
+
+    // These buffers are produced by later per-frame passes and must not be
+    // retained when the visibility/binning setup is reused.
     for (int t = 0; t < int(THREAD_COUNT); ++t) {
-        invisiblePerThread_meshes[t].clear();
-        visiblePerThread_triangle_points[t].clear();
-        visiblePerThread_triangle_indexes[t].clear();
         visiblePerThread_clustpoints[t].clear();
         visiblePerThread_lines[t].clear();
         visiblePerThread_points[t].clear();
-        transparentPerThread_triangles[t].clear();
-        raster_bins[t].opaque_triangles = 0;
-        raster_bins[t].raster_subtriangles = 0;
-        raster_bins[t].records.clear();
-        for (auto& band : raster_bins[t].bands) {
-            band.clear();
-        }
         accumulate_merge_lines[t] = Line3D{};
     }
 
@@ -3658,12 +3751,15 @@ int renderScene(){
     auto& scratch_merge_lines = accumulate_merge_lines;
     auto& scratch_points = visiblePerThread_points;
     
+    if (!reuse_setup) {
+    const auto worker_setup_start = std::chrono::steady_clock::now();
     int chunkSizeMeshes = candidate_meshes.size() / THREAD_COUNT;
     for (int m = 0; m < int(THREAD_COUNT); ++m) { 
         int start = m * chunkSizeMeshes; 
         int end = (m == int(THREAD_COUNT) - 1) ? candidate_meshes.size() : start + chunkSizeMeshes; 
         
-        pool.enqueue([=, &scratch_invisible_meshes, &scratch_triangle_points, &scratch_triangle_indexes]() {
+        pool.enqueue([=, &scratch_invisible_meshes, &scratch_triangle_points,
+                      &scratch_triangle_indexes]() {
             std::vector<int>& local_invisible_meshes = scratch_invisible_meshes[m];
             
             std::vector<int>& local_point_clusters = scratch_triangle_points[m];
@@ -3676,6 +3772,8 @@ int renderScene(){
                 const int i = candidate_meshes[candidate];
                 Mesh3D* mesh = &meshes[i];
                 mesh->mesh_ID = i;
+                worker_candidate_triangles[m] += static_cast<uint64_t>(
+                    mesh->end_index - mesh->start_index + 1);
                 if (!mesh->is_mesh_radius_visible()) {
                     // A false visibility result can mean either "tiny" or
                     // "off-screen". Only the tiny case should become a
@@ -3692,10 +3790,12 @@ int renderScene(){
                         if (tri->prepared_world_revision != mesh->world_revision ||
                             tri->prepared_camera_revision != camera_projection_revision) {
                             tri->load_render();
+                            ++worker_prepared_triangles[m];
                             tri->prepared_world_revision = mesh->world_revision;
                             tri->prepared_camera_revision = camera_projection_revision;
                         }
                         if (tri->visible) {
+                            ++worker_visible_triangles[m];
                             if (tri->is_point_cluster){  //potentially convert into a point if small enough
                                 local_point_clusters.push_back(curr_index);
                             }else{
@@ -3753,8 +3853,22 @@ int renderScene(){
             }
         }); 
     }
+    SETUP_PROFILE.worker_setup_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - worker_setup_start).count();
+    const auto worker_wait_start = std::chrono::steady_clock::now();
     pool.wait(); 
+    SETUP_PROFILE.worker_wait_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - worker_wait_start).count();
+    for (int m = 0; m < int(THREAD_COUNT); ++m) {
+        SETUP_PROFILE.candidate_triangles += worker_candidate_triangles[m];
+        SETUP_PROFILE.prepared_triangles += worker_prepared_triangles[m];
+        SETUP_PROFILE.visible_triangles += worker_visible_triangles[m];
+        for (const auto& band : raster_bins[m].bands) {
+            SETUP_PROFILE.band_assignments += band.size();
+        }
+    }
     
+    const auto merge_start = std::chrono::steady_clock::now();
     for (int m = 0; m < int(THREAD_COUNT); ++m) {
         for (int inv_mesh_ID : invisiblePerThread_meshes[m]) {
             Mesh3D& inv_mesh = meshes[inv_mesh_ID];
@@ -3772,6 +3886,11 @@ int renderScene(){
             temp_mesh_points.push_back(mesh_clust);
         }
     }
+    SETUP_PROFILE.merge_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - merge_start).count();
+    cached_setup_generation = mesh_scene_generation;
+    cached_setup_camera_revision = camera_projection_revision;
+    }
     record_profile_stage(0);
     
     
@@ -3787,10 +3906,12 @@ int renderScene(){
     for (int m = 0; m < int(THREAD_COUNT); ++m) {
         number_of_triangles += static_cast<int>(raster_bins[m].opaque_triangles);
         raster_subtriangles += raster_bins[m].raster_subtriangles;
-        transparent_tris_indexes.insert(
-            transparent_tris_indexes.end(),
-            transparentPerThread_triangles[m].begin(),
-            transparentPerThread_triangles[m].end());
+        if (!reuse_setup) {
+            transparent_tris_indexes.insert(
+                transparent_tris_indexes.end(),
+                transparentPerThread_triangles[m].begin(),
+                transparentPerThread_triangles[m].end());
+        }
     }
     
     const auto band_build_end = std::chrono::steady_clock::now();
@@ -4460,6 +4581,8 @@ namespace Graphics {
         struct CachedMesh {
             uint64_t revision = UINT64_MAX;
             std::vector<::Triangle3D> triangles;
+            ::Vec3 local_centre;
+            double local_radius = 0.0;
         };
 
         std::unordered_map<const Mesh*, CachedMesh> mesh_cache;
@@ -4766,6 +4889,7 @@ namespace Graphics {
 
     void render(const RenderList& render_list)
     {
+        const auto render_list_start = std::chrono::steady_clock::now();
         static const RenderList* cached_render_list = nullptr;
         static uint64_t cached_render_list_revision = UINT64_MAX;
         static std::vector<uint64_t> cached_mesh_revisions;
@@ -4796,6 +4920,7 @@ namespace Graphics {
         }
 
         if (rebuild_scene) {
+            ++SETUP_PROFILE.render_list_full_rebuilds;
             ::triangles.clear();
             ::meshes.clear();
             ::mesh_scene_dirty_ids.clear();
@@ -4870,6 +4995,32 @@ namespace Graphics {
                     }
                 }
 
+                if (!cached.triangles.empty()) {
+                    ::Vec3 centre{};
+                    const size_t vertex_count = cached.triangles.size() * 3;
+                    for (const ::Triangle3D& triangle : cached.triangles) {
+                        centre.x += triangle.point1.x + triangle.point2.x + triangle.point3.x;
+                        centre.y += triangle.point1.y + triangle.point2.y + triangle.point3.y;
+                        centre.z += triangle.point1.z + triangle.point2.z + triangle.point3.z;
+                    }
+                    centre.x /= static_cast<double>(vertex_count);
+                    centre.y /= static_cast<double>(vertex_count);
+                    centre.z /= static_cast<double>(vertex_count);
+                    cached.local_centre = centre;
+                    cached.local_radius = 0.0;
+                    for (const ::Triangle3D& triangle : cached.triangles) {
+                        const ::Vec3 points[] = {
+                            {triangle.point1.x, triangle.point1.y, triangle.point1.z},
+                            {triangle.point2.x, triangle.point2.y, triangle.point2.z},
+                            {triangle.point3.x, triangle.point3.y, triangle.point3.z}};
+                        for (const ::Vec3& point : points) {
+                            cached.local_radius = std::max(
+                                cached.local_radius,
+                                Vec3distance_circle(cached.local_centre, point));
+                        }
+                    }
+                }
+
                 cached.revision = mesh.revision;
             }
 
@@ -4917,13 +5068,10 @@ namespace Graphics {
             cached_render_list_revision = render_list.revision;
             ++::mesh_scene_generation;
         } else if (!dirty_items.empty()) {
-            auto apply_transform = [](Triangle3D& triangle, const Transform& transform) {
-                Quaternion rotation = Quaternion::identity();
-                rotation = fromAxisAngle({1, 0, 0}, transform.rotation.x) * rotation;
-                rotation = fromAxisAngle({0, 1, 0}, transform.rotation.y) * rotation;
-                rotation = fromAxisAngle({0, 0, 1}, transform.rotation.z) * rotation;
-                rotation = rotation.normalized();
-
+            SETUP_PROFILE.render_list_dirty_items += dirty_items.size();
+            auto apply_transform = [](Triangle3D& triangle,
+                                      const Transform& transform,
+                                      const Quaternion& rotation) {
                 Point3D* points[] = {&triangle.point1, &triangle.point2, &triangle.point3};
                 for (Point3D* point : points) {
                     const ::Vec3 local{
@@ -4946,41 +5094,30 @@ namespace Graphics {
 
                 const CachedMesh& cached = mesh_cache[item.mesh];
                 Mesh3D& mesh = ::meshes[mesh_index];
+                Quaternion rotation = Quaternion::identity();
+                rotation = fromAxisAngle({1, 0, 0}, item.transform.rotation.x) * rotation;
+                rotation = fromAxisAngle({0, 1, 0}, item.transform.rotation.y) * rotation;
+                rotation = fromAxisAngle({0, 0, 1}, item.transform.rotation.z) * rotation;
+                rotation = rotation.normalized();
                 for (size_t local_index = 0; local_index < cached.triangles.size(); ++local_index) {
                     Triangle3D& triangle = ::triangles[mesh.start_index + static_cast<int>(local_index)];
                     triangle = cached.triangles[local_index];
-                    apply_transform(triangle, item.transform);
+                    apply_transform(triangle, item.transform, rotation);
                 }
 
-                double centre_x = 0.0;
-                double centre_y = 0.0;
-                double centre_z = 0.0;
-                const int vertex_count = static_cast<int>(cached.triangles.size() * 3);
-                for (int triangle_index = mesh.start_index;
-                     triangle_index <= mesh.end_index; ++triangle_index) {
-                    const Triangle3D& triangle = ::triangles[triangle_index];
-                    centre_x += triangle.point1.x + triangle.point2.x + triangle.point3.x;
-                    centre_y += triangle.point1.y + triangle.point2.y + triangle.point3.y;
-                    centre_z += triangle.point1.z + triangle.point2.z + triangle.point3.z;
-                }
-                mesh.centre_position = {
-                    centre_x / vertex_count,
-                    centre_y / vertex_count,
-                    centre_z / vertex_count};
-                mesh.furthest_point_radius = 0.0;
-                for (int triangle_index = mesh.start_index;
-                     triangle_index <= mesh.end_index; ++triangle_index) {
-                    const Triangle3D& triangle = ::triangles[triangle_index];
-                    const ::Vec3 points[] = {
-                        {triangle.point1.x, triangle.point1.y, triangle.point1.z},
-                        {triangle.point2.x, triangle.point2.y, triangle.point2.z},
-                        {triangle.point3.x, triangle.point3.y, triangle.point3.z}};
-                    for (const ::Vec3& point : points) {
-                        mesh.furthest_point_radius = std::max(
-                            mesh.furthest_point_radius,
-                            Vec3distance_circle(mesh.centre_position, point));
-                    }
-                }
+                const ::Vec3 scaled_centre{
+                    cached.local_centre.x * item.transform.scale.x,
+                    cached.local_centre.y * item.transform.scale.y,
+                    cached.local_centre.z * item.transform.scale.z};
+                mesh.centre_position = rotateVec(rotation, scaled_centre);
+                mesh.centre_position.x += item.transform.position.x;
+                mesh.centre_position.y += item.transform.position.y;
+                mesh.centre_position.z += item.transform.position.z;
+                const double max_scale = std::max({
+                    std::abs(item.transform.scale.x),
+                    std::abs(item.transform.scale.y),
+                    std::abs(item.transform.scale.z)});
+                mesh.furthest_point_radius = cached.local_radius * max_scale;
                 ++mesh.world_revision;
                 ::mesh_scene_dirty_ids.push_back(mesh_index);
                 cached_item_revisions[item_index] = item.revision;
@@ -4988,6 +5125,8 @@ namespace Graphics {
             ++::mesh_scene_generation;
         }
 
+        SETUP_PROFILE.render_list_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - render_list_start).count();
         ::renderScene();
     }
 

@@ -12,3 +12,6 @@ obj/
 # Debug symbols
 *.pdb
 *.ilk
+
+# Local scratchpad for uncommitted design/performance ideas
+random_ideas.md

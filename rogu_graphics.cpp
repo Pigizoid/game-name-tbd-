@@ -2228,6 +2228,14 @@ struct ClipVertex {
     }
 };
 
+// A triangle can gain at most one vertex for each clipping plane.  This
+// renderer clips against the near plane plus the four side planes, so the
+// clipped polygon has at most 3 + 5 = 8 vertices.  The fan triangulation below
+// therefore needs at most 8 - 2 = 6 raster triangles.
+constexpr int CLIP_PLANE_COUNT = 5;
+constexpr int MAX_CLIPPED_POLYGON_VERTICES = 3 + CLIP_PLANE_COUNT;
+constexpr int MAX_RASTERED_TRIANGLES = MAX_CLIPPED_POLYGON_VERTICES - 2;
+
 
 struct Triangle3D{
     Point3D point1;
@@ -2254,7 +2262,7 @@ struct Triangle3D{
     bool visible;
     bool is_point_cluster;
     
-    rastered_Tri rastered_tris[5];
+    rastered_Tri rastered_tris[MAX_RASTERED_TRIANGLES];
     int rstr_count;
     uint64_t prepared_world_revision = UINT64_MAX;
     uint64_t prepared_camera_revision = UINT64_MAX;
@@ -2413,24 +2421,26 @@ struct Triangle3D{
         is_point_cluster = false;
         rstr_count = 0;
         
-        Vec3 p0 = projectToScreen(A, CAMERA3D.f);
-        Vec3 p1 = projectToScreen(B, CAMERA3D.f);
-        Vec3 p2 = projectToScreen(C, CAMERA3D.f);
-        
-        double p0dist = Vec3distance_circle(p0,p1);
-        double p1dist = Vec3distance_circle(p1,p2);
-        double p2dist = Vec3distance_circle(p2,p0);
-        
-        if (p0dist<clust_dist&&p1dist<clust_dist&&p2dist<clust_dist){
-            is_point_cluster = true;
-            visible = true;
-            return;
-        }
-        
         close_point = std::max({A.z,B.z,C.z});
         far_point = std::min({A.z,B.z,C.z});
-        top_y = int(std::min({p0.y, p1.y, p2.y}));
-        bottom_y = int(std::max({p0.y, p1.y, p2.y}));
+
+        // Do not project vertices before clipping. A vertex behind the near
+        // plane can produce an enormous/invalid screen coordinate, and those
+        // values are not valid raster bounds for the clipped polygon.
+        auto insideFrustum = [&](const Vec3& p) {
+            if (!(p.z > CAMERA3D.nearPlane)) {
+                return false;
+            }
+            const double ndc_x = CAMERA3D.lens == 1
+                ? p.x * CAMERA3D.f / p.z : p.x;
+            const double ndc_y = CAMERA3D.lens == 1
+                ? p.y * CAMERA3D.f / p.z : p.y;
+            return ndc_x >= -1.0 && ndc_x <= 1.0 &&
+                   ndc_y >= -1.0 && ndc_y <= 1.0;
+        };
+
+        const bool allInside = insideFrustum(A) && insideFrustum(B) &&
+                               insideFrustum(C);
 
         std::vector<ClipVertex> poly;
         poly.reserve(15);
@@ -2438,11 +2448,7 @@ struct Triangle3D{
         poly.emplace_back(ClipVertex{B,{point2.u, point2.v},point2.r, point2.g, point2.b, point2.a});
         poly.emplace_back(ClipVertex{C,{point3.u, point3.v},point3.r, point3.g, point3.b, point3.a});
         std::vector<ClipVertex> poly_swap;
-        if (!(
-              (p0.x>=0 && p0.x < WIDTH && A.z>CAMERA3D.nearPlane && p0.y>=0 && p0.y<HEIGHT)
-            &&(p1.x>=0 && p1.x < WIDTH && B.z>CAMERA3D.nearPlane && p1.y>=0 && p1.y<HEIGHT)
-            &&(p2.x>=0 && p2.x < WIDTH && C.z>CAMERA3D.nearPlane && p2.y>=0 && p2.y<HEIGHT)
-            )){
+        if (!allInside){
             
             poly_swap.reserve(15);//2**4-1
             
@@ -2469,6 +2475,33 @@ struct Triangle3D{
         
         for (ClipVertex& v : poly){
             v.pos = projectToScreen(v.pos, CAMERA3D.f);
+        }
+
+        // These bounds must describe the clipped/projected polygon, not the
+        // original triangle. The original vertices may be behind the camera,
+        // so their projected bounds can omit the actual visible polygon from
+        // the raster bands entirely.
+        double min_screen_y = HEIGHT;
+        double max_screen_y = 0.0;
+        double min_screen_x = WIDTH;
+        double max_screen_x = 0.0;
+        for (const ClipVertex& v : poly) {
+            min_screen_x = std::min(min_screen_x, v.pos.x);
+            max_screen_x = std::max(max_screen_x, v.pos.x);
+            min_screen_y = std::min(min_screen_y, v.pos.y);
+            max_screen_y = std::max(max_screen_y, v.pos.y);
+        }
+        top_y = static_cast<int>(std::floor(min_screen_y));
+        bottom_y = static_cast<int>(std::ceil(max_screen_y));
+
+        // Perform the point-cluster test after clipping as well. Testing the
+        // pre-clipped projection can mistake a near-plane triangle for a tiny
+        // triangle because one or more projected coordinates are invalid.
+        if (max_screen_x - min_screen_x < clust_dist &&
+            max_screen_y - min_screen_y < clust_dist) {
+            is_point_cluster = true;
+            visible = true;
+            return;
         }
         
         rastered_Tri tri_poly;
@@ -2536,8 +2569,16 @@ struct Triangle3D{
             tri_poly.uv_A = raster_v0.uv;
             tri_poly.uv_B = raster_v1.uv;
             tri_poly.uv_C = raster_v2.uv;
+            // The capacity follows directly from the maximum clipped polygon
+            // size above. Keep this guard here so a future clipping-plane
+            // change cannot silently corrupt Triangle3D state.
+            if (rstr_count >= MAX_RASTERED_TRIANGLES) {
+                visible = false;
+                rstr_count = 0;
+                return;
+            }
             rastered_tris[rstr_count] = tri_poly;
-            rstr_count++;            
+            rstr_count++;
         }
         
         poly.clear();

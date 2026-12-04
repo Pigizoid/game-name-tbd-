@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-//NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32
+//NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
 //PRF: Compile with g++ -O3 -DNDEBUG -DENABLE_RASTER_PROFILING=1 -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu_profile.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
 //BENCH: Run rogu.exe --benchmark [frames] for a fixed-scene median/p95 render benchmark.
 //      Run rogu.exe --benchmark-dynamic [frames] to animate the existing 10% test set.

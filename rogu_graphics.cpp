@@ -2439,9 +2439,9 @@ struct Triangle3D{
         poly.emplace_back(ClipVertex{C,{point3.u, point3.v},point3.r, point3.g, point3.b, point3.a});
         std::vector<ClipVertex> poly_swap;
         if (!(
-              (p0.x>=0 && p0.x < WIDTH && p0.z>CAMERA3D.nearPlane && p0.y>=0 && p0.y<HEIGHT)
-            &&(p1.x>=0 && p1.x < WIDTH && p1.z>CAMERA3D.nearPlane && p1.y>=0 && p1.y<HEIGHT)
-            &&(p2.x>=0 && p2.x < WIDTH && p2.z>CAMERA3D.nearPlane && p2.y>=0 && p2.y<HEIGHT)
+              (p0.x>=0 && p0.x < WIDTH && A.z>CAMERA3D.nearPlane && p0.y>=0 && p0.y<HEIGHT)
+            &&(p1.x>=0 && p1.x < WIDTH && B.z>CAMERA3D.nearPlane && p1.y>=0 && p1.y<HEIGHT)
+            &&(p2.x>=0 && p2.x < WIDTH && C.z>CAMERA3D.nearPlane && p2.y>=0 && p2.y<HEIGHT)
             )){
             
             poly_swap.reserve(15);//2**4-1
@@ -2458,7 +2458,7 @@ struct Triangle3D{
             clipPolygonAgainstPlane(poly, topPlane, poly_swap);
             clipPolygonAgainstPlane(poly, bottomPlane, poly_swap);
             
-            if (poly.size() < 0.1){
+            if (poly.size() < 3){
                 visible = false;
                 return;
             }
@@ -3013,6 +3013,12 @@ struct Mesh3D{
 std::vector<Mesh3D> meshes;
 uint64_t mesh_scene_generation = 0;
 std::vector<int> mesh_scene_dirty_ids;
+
+Triangle3D create_basic_tri(
+    std::tuple<double, double, double> p1_pos,
+    std::tuple<double, double, double> p2_pos,
+    std::tuple<double, double, double> p3_pos,
+    std::tuple<int, int, int, double> col);
 
 
 void print_meshes(){
@@ -3772,8 +3778,6 @@ int renderScene(){
                 const int i = candidate_meshes[candidate];
                 Mesh3D* mesh = &meshes[i];
                 mesh->mesh_ID = i;
-                worker_candidate_triangles[m] += static_cast<uint64_t>(
-                    mesh->end_index - mesh->start_index + 1);
                 if (!mesh->is_mesh_radius_visible()) {
                     // A false visibility result can mean either "tiny" or
                     // "off-screen". Only the tiny case should become a
@@ -3782,7 +3786,13 @@ int renderScene(){
                         local_invisible_meshes.push_back(i);
                     }
                 }else{
-                    for (int curr_index = mesh->start_index; curr_index<=mesh->end_index;curr_index++){
+                    const int triangle_start = mesh->start_index;
+                    const int triangle_end = mesh->end_index;
+                    worker_candidate_triangles[m] += static_cast<uint64_t>(
+                        triangle_end - triangle_start + 1);
+                    for (int curr_index = triangle_start;
+                         curr_index <= triangle_end;
+                         curr_index++){
                         
                         Triangle3D* tri = &triangles[curr_index];
                         tri->ID = curr_index;
@@ -4737,6 +4747,168 @@ namespace Graphics {
         rgb = (r << 16) | (g << 8) | b;
         return true;
     }
+
+#if 0 // Experimental texture impostors are intentionally disabled for now.
+    bool initialise_impostors(const Mesh& mesh, int view_count, int resolution)
+    {
+        if (mesh.vertices.empty() || mesh.triangles.empty() ||
+            view_count <= 0 || resolution < 8) {
+            return false;
+        }
+        view_count = std::clamp(view_count, 1, 32);
+        resolution = std::clamp(resolution, 8, 512);
+
+        ImpostorSet& set = impostor_cache[&mesh];
+        if (set.revision == mesh.revision &&
+            static_cast<int>(set.views.size()) == view_count) {
+            return true;
+        }
+        for (TextureId id : set.views) {
+            textures.erase(id);
+        }
+        set.views.clear();
+
+        Vec3 centre{};
+        for (const Vec3& vertex : mesh.vertices) {
+            centre.x += vertex.x;
+            centre.y += vertex.y;
+            centre.z += vertex.z;
+        }
+        const double vertex_count = static_cast<double>(mesh.vertices.size());
+        centre.x /= vertex_count;
+        centre.y /= vertex_count;
+        centre.z /= vertex_count;
+
+        double radius = 0.0;
+        for (const Vec3& vertex : mesh.vertices) {
+            radius = std::max(radius, std::sqrt(
+                (vertex.x - centre.x) * (vertex.x - centre.x) +
+                (vertex.y - centre.y) * (vertex.y - centre.y) +
+                (vertex.z - centre.z) * (vertex.z - centre.z)));
+        }
+        if (radius <= 0.0) {
+            return false;
+        }
+
+        const double scale = (resolution - 2.0) / (2.0 * radius);
+        const bool has_uvs = mesh.uvs.size() == mesh.vertices.size();
+        const double pi = 3.14159265358979323846;
+
+        for (int view = 0; view < view_count; ++view) {
+            Texture texture;
+            texture.width = resolution;
+            texture.height = resolution;
+            texture.revision = mesh.revision;
+            texture.rgba8.assign(static_cast<size_t>(resolution) * resolution, 0u);
+            std::vector<double> depth(texture.rgba8.size(), -1.0e30);
+            const double angle = (2.0 * pi * view) / view_count;
+            const Vec3 camera_direction{
+                std::sin(angle), 0.0, std::cos(angle)};
+            const Vec3 right{
+                std::cos(angle), 0.0, -std::sin(angle)};
+
+            for (const std::array<int, 3>& indices : mesh.triangles) {
+                if (indices[0] < 0 || indices[1] < 0 || indices[2] < 0 ||
+                    indices[0] >= static_cast<int>(mesh.vertices.size()) ||
+                    indices[1] >= static_cast<int>(mesh.vertices.size()) ||
+                    indices[2] >= static_cast<int>(mesh.vertices.size())) {
+                    continue;
+                }
+
+                const Vec3 points[] = {
+                    mesh.vertices[indices[0]],
+                    mesh.vertices[indices[1]],
+                    mesh.vertices[indices[2]]};
+                double sx[3];
+                double sy[3];
+                double sz[3];
+                for (int i = 0; i < 3; ++i) {
+                    const Vec3 relative{
+                        points[i].x - centre.x,
+                        points[i].y - centre.y,
+                        points[i].z - centre.z};
+                    sx[i] = resolution * 0.5 +
+                            (relative.x * right.x + relative.z * right.z) * scale;
+                    sy[i] = resolution * 0.5 - relative.y * scale;
+                    sz[i] = relative.x * camera_direction.x +
+                            relative.z * camera_direction.z;
+                }
+
+                const double denominator =
+                    (sy[1] - sy[2]) * (sx[0] - sx[2]) +
+                    (sx[2] - sx[1]) * (sy[0] - sy[2]);
+                if (std::abs(denominator) < 1.0e-9) {
+                    continue;
+                }
+
+                const int min_x = std::max(0, static_cast<int>(std::floor(
+                    std::min({sx[0], sx[1], sx[2]}))));
+                const int max_x = std::min(resolution - 1, static_cast<int>(std::ceil(
+                    std::max({sx[0], sx[1], sx[2]}))));
+                const int min_y = std::max(0, static_cast<int>(std::floor(
+                    std::min({sy[0], sy[1], sy[2]}))));
+                const int max_y = std::min(resolution - 1, static_cast<int>(std::ceil(
+                    std::max({sy[0], sy[1], sy[2]}))));
+
+                for (int y = min_y; y <= max_y; ++y) {
+                    for (int x = min_x; x <= max_x; ++x) {
+                        const double px = x + 0.5;
+                        const double py = y + 0.5;
+                        const double w0 = ((sy[1] - sy[2]) * (px - sx[2]) +
+                                           (sx[2] - sx[1]) * (py - sy[2])) / denominator;
+                        const double w1 = ((sy[2] - sy[0]) * (px - sx[2]) +
+                                           (sx[0] - sx[2]) * (py - sy[2])) / denominator;
+                        const double w2 = 1.0 - w0 - w1;
+                        if (w0 < 0.0 || w1 < 0.0 || w2 < 0.0) {
+                            continue;
+                        }
+
+                        const size_t pixel_index = static_cast<size_t>(y * resolution + x);
+                        const double pixel_depth = w0 * sz[0] + w1 * sz[1] + w2 * sz[2];
+                        if (pixel_depth <= depth[pixel_index]) {
+                            continue;
+                        }
+
+                        uint32_t rgb =
+                            (static_cast<uint32_t>(std::clamp(mesh.colour.r, 0, 255)) << 24) |
+                            (static_cast<uint32_t>(std::clamp(mesh.colour.g, 0, 255)) << 16) |
+                            (static_cast<uint32_t>(std::clamp(mesh.colour.b, 0, 255)) << 8) |
+                            static_cast<uint32_t>(std::clamp(
+                                static_cast<int>(mesh.colour.a * 255.0), 0, 255));
+                        double alpha = mesh.colour.a;
+                        if (has_uvs && mesh.material.texture != InvalidTexture) {
+                            const Vec2& uv0 = mesh.uvs[indices[0]];
+                            const Vec2& uv1 = mesh.uvs[indices[1]];
+                            const Vec2& uv2 = mesh.uvs[indices[2]];
+                            const double u = w0 * uv0.x + w1 * uv1.x + w2 * uv2.x;
+                            const double v = w0 * uv0.y + w1 * uv1.y + w2 * uv2.y;
+                            sample_texture(mesh.material.texture,
+                                           u, v,
+                                           mesh.material.address_u,
+                                           mesh.material.address_v,
+                                           rgb, alpha);
+                            rgb = (rgb & 0xffffff00u) |
+                                  static_cast<uint32_t>(std::clamp(
+                                      static_cast<int>(alpha * 255.0), 0, 255));
+                        }
+                        depth[pixel_index] = pixel_depth;
+                        texture.rgba8[pixel_index] = rgb;
+                    }
+                }
+            }
+            set.views.push_back(create_texture(std::move(texture)));
+        }
+        set.revision = mesh.revision;
+        return !set.views.empty();
+    }
+
+    const std::vector<TextureId>& impostor_views_for(const Mesh& mesh)
+    {
+        static const std::vector<TextureId> empty;
+        const auto it = impostor_cache.find(&mesh);
+        return it == impostor_cache.end() ? empty : it->second.views;
+    }
+#endif
 
     void RenderList::clear()
     {

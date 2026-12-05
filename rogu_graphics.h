@@ -105,6 +105,7 @@ namespace Graphics {
     public:
         void clear();
         InstanceId submit(const Mesh& mesh, const Transform& transform);
+        bool set_mesh(InstanceId instance, const Mesh& mesh);
         bool set_position(InstanceId instance, Vec3 position);
         bool set_rotation(InstanceId instance, Vec3 rotation);
         bool set_scale(InstanceId instance, Vec3 scale);
@@ -143,15 +144,23 @@ namespace Graphics {
     bool should_close();
 
     const Input& get_input();
+    void cursor_position(int& x, int& y);
+    Vec3 camera_position();
+    Vec3 camera_rotation();
+    Vec3 camera_ray_direction(double screen_x, double screen_y);
 
     void move_camera(Vec3 local_direction, double distance);
     void rotate_camera(Vec3 rotation_radians);
+    void reset_camera();
 
     double delta_time();
 
     void begin_frame();
     void render(const RenderList& render_list);
+    void set_debug_ui_enabled(bool enabled);
     uint64_t framebuffer_hash();
+    uint64_t framebuffer_count_not_colour(uint32_t packed_rgb);
+    bool framebuffer_save_bmp(const char* path);
     void present();
 
     void shutdown();

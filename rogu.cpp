@@ -5,6 +5,7 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <cstdlib>
 
 //NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
@@ -48,11 +49,16 @@ Graphics::Mesh uv_seam_test_mesh;
 Graphics::TextureId uv_seam_test_texture = Graphics::InvalidTexture;
 
 std::array<Graphics::Mesh, 8> benchmark_cube_meshes;
+Graphics::Mesh benchmark_white_cube_mesh;
 
 Graphics::RenderList benchmark_render_list;
 std::vector<Graphics::InstanceId> benchmark_instance_ids;
 std::vector<Graphics::Transform> benchmark_base_transforms;
+std::vector<size_t> benchmark_mesh_indices;
 double benchmark_animation_time = 0.0;
+size_t hovered_benchmark_index = SIZE_MAX;
+
+Graphics::Mesh seam_test_mesh;
 
 void build_benchmark_scene()
 {
@@ -65,6 +71,9 @@ void build_benchmark_scene()
         benchmark_cube_meshes[i] = cube_mesh;
         benchmark_cube_meshes[i].colour = colours[i];
     }
+    benchmark_white_cube_mesh = cube_mesh;
+    benchmark_white_cube_mesh.colour = {255, 255, 255, 1.0};
+    benchmark_white_cube_mesh.material.base_colour = benchmark_white_cube_mesh.colour;
 
     // A single foreground cube keeps UV inspection separate from the large
     // flat-colour benchmark scene.
@@ -182,9 +191,170 @@ void build_benchmark_scene()
                 benchmark_instance_ids.push_back(
                     benchmark_render_list.submit(benchmark_cube_meshes[colour_index], transform));
                 benchmark_base_transforms.push_back(transform);
+                benchmark_mesh_indices.push_back(colour_index);
             }
         }
     }
+}
+
+Graphics::Transform current_benchmark_transform(size_t index)
+{
+    Graphics::Transform transform = benchmark_base_transforms[index];
+    if ((index % 10) == 0) {
+        const double phase = static_cast<double>(index % 97) * 0.071;
+        transform.position.x += 0.12 * std::sin(benchmark_animation_time * 0.7 + phase);
+        transform.position.y += 0.08 * std::cos(benchmark_animation_time * 0.9 + phase * 1.3);
+        transform.rotation.y = benchmark_animation_time * 0.18 + phase * 0.05;
+        transform.rotation.x = 0.04 * std::sin(benchmark_animation_time * 0.5 + phase);
+    }
+    return transform;
+}
+
+void update_hover_diagnostic()
+{
+    int mouse_x = 0;
+    int mouse_y = 0;
+    Graphics::cursor_position(mouse_x, mouse_y);
+    const Graphics::Vec3 origin = Graphics::camera_position();
+    const Graphics::Vec3 direction = Graphics::camera_ray_direction(mouse_x, mouse_y);
+
+    size_t closest_index = SIZE_MAX;
+    double closest_distance = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < benchmark_instance_ids.size(); ++i) {
+        const Graphics::Transform transform = current_benchmark_transform(i);
+        const Graphics::Vec3 centre = transform.position;
+        const double radius = 0.8660254037844386 * std::max({
+            std::abs(transform.scale.x),
+            std::abs(transform.scale.y),
+            std::abs(transform.scale.z)});
+        const Graphics::Vec3 offset{
+            centre.x - origin.x, centre.y - origin.y, centre.z - origin.z};
+        const double along_ray = offset.x * direction.x +
+                                 offset.y * direction.y +
+                                 offset.z * direction.z;
+        if (along_ray <= 0.0) {
+            continue;
+        }
+        const double distance_squared =
+            offset.x * offset.x + offset.y * offset.y + offset.z * offset.z -
+            along_ray * along_ray;
+        if (distance_squared <= radius * radius && along_ray < closest_distance) {
+            closest_distance = along_ray;
+            closest_index = i;
+        }
+    }
+
+    if (closest_index != hovered_benchmark_index) {
+        if (hovered_benchmark_index != SIZE_MAX) {
+            benchmark_render_list.set_mesh(
+                benchmark_instance_ids[hovered_benchmark_index],
+                benchmark_cube_meshes[benchmark_mesh_indices[hovered_benchmark_index]]);
+        }
+        if (closest_index != SIZE_MAX) {
+            benchmark_render_list.set_mesh(
+                benchmark_instance_ids[closest_index], benchmark_white_cube_mesh);
+        }
+        hovered_benchmark_index = closest_index;
+    }
+
+    static auto last_report = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_report >= std::chrono::milliseconds(250)) {
+        const Graphics::Vec3 camera = Graphics::camera_position();
+        const Graphics::Vec3 camera_rotation = Graphics::camera_rotation();
+        std::cout << "camera=(" << camera.x << ", " << camera.y << ", "
+                  << camera.z << ") rotation=(" << camera_rotation.x << ", "
+                  << camera_rotation.y << ", " << camera_rotation.z << ")";
+        if (closest_index != SIZE_MAX) {
+            const Graphics::Transform transform = current_benchmark_transform(closest_index);
+            std::cout << " white_cube=(" << transform.position.x << ", "
+                      << transform.position.y << ", " << transform.position.z
+                      << ") rotation=(" << transform.rotation.x << ", "
+                      << transform.rotation.y << ", " << transform.rotation.z
+                      << ")";
+        } else {
+            std::cout << " white_cube=(none)";
+        }
+        std::cout << " mouse=(" << mouse_x << ", " << mouse_y << ")\n";
+        last_report = now;
+    }
+}
+
+int run_seam_benchmark()
+{
+    // A large, single-colour quad ensures every expected pixel is covered.
+    // Its two triangles share one diagonal edge, which is where raster seams
+    // appear if the scanline fill convention disagrees between triangles.
+    seam_test_mesh.vertices = {
+        {-1.0, -1.0, 0.0}, {1.0, -1.0, 0.0},
+        {1.0, 1.0, 0.0}, {-1.0, 1.0, 0.0}};
+    seam_test_mesh.triangles = {{0, 2, 1}, {0, 3, 2}};
+    seam_test_mesh.colour = {64, 255, 64, 1.0};
+    seam_test_mesh.material.base_colour = seam_test_mesh.colour;
+
+    Graphics::RenderList seam_render_list;
+    Graphics::set_debug_ui_enabled(false);
+    const Graphics::InstanceId instance = seam_render_list.submit(
+        seam_test_mesh,
+        Graphics::Transform{{0.0, 0.0, 4.0}, {0.0, 0.0, 0.0}, {100.0, 100.0, 1.0}});
+    constexpr uint32_t expected_colour = 0x0040ff40u;
+    uint64_t worst_non_quad_pixels = 0;
+    int worst_step = 0;
+    double worst_pitch = 0.0;
+    double worst_yaw = 0.0;
+
+    constexpr int object_angle_steps = 6;
+    constexpr int camera_angle_steps = 3;
+    constexpr double full_turn = 6.28318530717958647692;
+    for (int pitch_index = 0; pitch_index < camera_angle_steps; ++pitch_index) {
+        const double pitch = pitch_index * (0.5 / (camera_angle_steps - 1));
+        for (int yaw_index = pitch_index; yaw_index < camera_angle_steps; ++yaw_index) {
+            const double yaw = yaw_index * (0.5 / (camera_angle_steps - 1));
+            Graphics::reset_camera();
+            Graphics::rotate_camera({pitch, yaw, 0.0});
+
+            for (int step = 0; step < object_angle_steps; ++step) {
+                Graphics::Transform transform{
+                    {0.0, 0.0, 4.0},
+                    {0.0, 0.0, (full_turn * 0.25) * step / object_angle_steps},
+                    {100.0, 100.0, 1.0}};
+                seam_render_list.set_transform(instance, transform);
+                Graphics::begin_frame();
+                Graphics::render(seam_render_list);
+                const uint64_t non_quad_pixels =
+                    Graphics::framebuffer_count_not_colour(expected_colour);
+                if (non_quad_pixels > worst_non_quad_pixels) {
+                    worst_non_quad_pixels = non_quad_pixels;
+                    worst_step = step;
+                    worst_pitch = pitch;
+                    worst_yaw = yaw;
+                }
+            }
+        }
+    }
+
+    Graphics::reset_camera();
+    Graphics::rotate_camera({worst_pitch, worst_yaw, 0.0});
+    Graphics::Transform worst_transform{
+        {0.0, 0.0, 4.0},
+        {0.0, 0.0, (full_turn * 0.25) * worst_step / object_angle_steps},
+        {100.0, 100.0, 1.0}};
+    seam_render_list.set_transform(instance, worst_transform);
+    Graphics::begin_frame();
+    Graphics::render(seam_render_list);
+    const bool image_saved = Graphics::framebuffer_save_bmp(
+        "seam_benchmark_worst.bmp");
+
+    Graphics::set_debug_ui_enabled(true);
+
+    std::cout << "seam-benchmark: worst_non_quad_pixels="
+              << worst_non_quad_pixels
+              << " angle_step=" << worst_step
+              << " camera_pitch=" << worst_pitch
+              << " camera_yaw=" << worst_yaw
+              << " image=" << (image_saved ? "seam_benchmark_worst.bmp" : "save_failed")
+              << "\n";
+    return worst_non_quad_pixels == 0 ? 0 : 1;
 }
 
 
@@ -341,6 +511,12 @@ int main(int argc, char** argv)
         return result;
     }
 
+    if (argc >= 2 && std::string(argv[1]) == "--seam-benchmark") {
+        const int result = run_seam_benchmark();
+        Graphics::shutdown();
+        return result;
+    }
+
     bool running = true;
     using Clock = std::chrono::high_resolution_clock;
     auto timing_start = Clock::now();
@@ -363,6 +539,7 @@ int main(int argc, char** argv)
         handle_inputs(Graphics::get_input());
 
         update_game();
+        //update_hover_diagnostic();
 
         Graphics::begin_frame();
 

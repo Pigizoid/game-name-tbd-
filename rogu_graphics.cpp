@@ -9,6 +9,7 @@
 #include <random>
 #include <iostream>
 #include <iomanip>
+#include <fstream>
 #include <string>
 #include <tuple>
 #include <cmath>
@@ -908,6 +909,100 @@ struct WindowBuffer{
         Vec3 B, uint32_t col2, double transparencyB,
         Vec3 C, uint32_t col3, double transparencyC)
     {
+        // Use edge functions for opaque triangle coverage. The old scanline
+        // path independently rounded the two triangles sharing a quad edge,
+        // which could leave a diagonal hole. Including the shared boundary
+        // here is intentional; depth testing resolves the resulting overlap.
+        const double signed_area =
+            (B.x - A.x) * (C.y - A.y) -
+            (B.y - A.y) * (C.x - A.x);
+        if (signed_area == 0.0) {
+            return;
+        }
+
+        const int min_x = std::max(
+            0, static_cast<int>(std::floor(std::min({A.x, B.x, C.x}))));
+        const int max_x = std::min(
+            WIDTH - 1, static_cast<int>(std::ceil(std::max({A.x, B.x, C.x}))));
+        const int min_y = std::max(
+            row_lo, static_cast<int>(std::floor(std::min({A.y, B.y, C.y}))));
+        const int max_y = std::min(
+            row_hi - 1, static_cast<int>(std::ceil(std::max({A.y, B.y, C.y}))));
+        if (min_x > max_x || min_y > max_y) {
+            return;
+        }
+
+        const int edge_r1 = (col1 >> 16) & 0xff;
+        const int edge_g1 = (col1 >> 8) & 0xff;
+        const int edge_b1 = col1 & 0xff;
+        const int edge_r2 = (col2 >> 16) & 0xff;
+        const int edge_g2 = (col2 >> 8) & 0xff;
+        const int edge_b2 = col2 & 0xff;
+        const int edge_r3 = (col3 >> 16) & 0xff;
+        const int edge_g3 = (col3 >> 8) & 0xff;
+        const int edge_b3 = col3 & 0xff;
+        const bool edge_flat_colour = col1 == col2 && col1 == col3;
+        const double inv_area = 1.0 / signed_area;
+        const double edge_ab = std::hypot(B.x - A.x, B.y - A.y);
+        const double edge_bc = std::hypot(C.x - B.x, C.y - B.y);
+        const double edge_ca = std::hypot(A.x - C.x, A.y - C.y);
+        // Conservative half-pixel coverage bias. Edge-function values are
+        // edge length times distance, so this expands each edge by at most
+        // half a pixel and prevents cracks between shared edges.
+        const double epsilon = 0.5 * std::max({edge_ab, edge_bc, edge_ca});
+
+        auto edge = [](const Vec3& p, const Vec3& q, double x, double y) {
+            return (q.x - p.x) * (y - p.y) -
+                   (q.y - p.y) * (x - p.x);
+        };
+
+        for (int y = min_y; y <= max_y; ++y) {
+            const int screen_y = h2 - y;
+            if (screen_y < 0 || screen_y >= HEIGHT) {
+                continue;
+            }
+            for (int x = min_x; x <= max_x; ++x) {
+                // Screen vertices are stored at integer pixel coordinates in
+                // this renderer, so sample at that same coordinate convention.
+                const double sample_x = x;
+                const double sample_y = y;
+                const double e0 = edge(B, C, sample_x, sample_y);
+                const double e1 = edge(C, A, sample_x, sample_y);
+                const double e2 = edge(A, B, sample_x, sample_y);
+                const bool inside = signed_area > 0.0
+                    ? e0 >= -epsilon && e1 >= -epsilon && e2 >= -epsilon
+                    : e0 <= epsilon && e1 <= epsilon && e2 <= epsilon;
+                if (!inside) {
+                    continue;
+                }
+
+                const double bary_a = e0 * inv_area;
+                const double bary_b = e1 * inv_area;
+                const double bary_c = e2 * inv_area;
+                const double z = bary_a * A.z + bary_b * B.z + bary_c * C.z;
+                const int index = screen_y * w + x;
+                if (!depthPass(index, z)) {
+                    continue;
+                }
+                z_buffer[index] = z;
+                if (edge_flat_colour) {
+                    colour_buffer[index] = col1;
+                } else {
+                    const int red = static_cast<int>(
+                        bary_a * edge_r1 + bary_b * edge_r2 + bary_c * edge_r3);
+                    const int green = static_cast<int>(
+                        bary_a * edge_g1 + bary_b * edge_g2 + bary_c * edge_g3);
+                    const int blue = static_cast<int>(
+                        bary_a * edge_b1 + bary_b * edge_b2 + bary_c * edge_b3);
+                    colour_buffer[index] =
+                        static_cast<uint32_t>(blue) |
+                        (static_cast<uint32_t>(green) << 8) |
+                        (static_cast<uint32_t>(red) << 16);
+                }
+            }
+        }
+        return;
+
         double bycy = (B.y-C.y);
         double aycy = (A.y-C.y);
         double axcx = (A.x-C.x);
@@ -1380,6 +1475,7 @@ struct WindowBuffer{
 	}
 };
 WindowBuffer WINDOWBUFFER;
+bool DEBUG_UI_ENABLED = true;
 static BITMAPINFO bitmapInfo;
 
 struct WindowData{
@@ -1495,6 +1591,7 @@ extern uint64_t camera_projection_revision;
 
 struct Camera3D{
     Vec3 position {0, 0, 0};
+    Vec3 debug_rotation {0, 0, 0};
     Quaternion orientation = Quaternion::identity();
     
     Mat3 viewRot;
@@ -1525,18 +1622,21 @@ struct Camera3D{
     void pitch(double angle) {
         Quaternion q = fromAxisAngle({1,0,0}, -angle); //negative due to screen flip
         orientation = (orientation * q).normalized();
+        debug_rotation.x += angle;
         ++camera_projection_revision;
     }
 
     void yaw(double angle) {
         Quaternion q = fromAxisAngle({0,1,0}, angle);
         orientation = (orientation * q).normalized();
+        debug_rotation.y += angle;
         ++camera_projection_revision;
     }
 
     void roll(double angle) {
         Quaternion q = fromAxisAngle({0,0,1}, angle);
         orientation = (orientation * q).normalized();
+        debug_rotation.z += angle;
         ++camera_projection_revision;
     }
     
@@ -3383,6 +3483,9 @@ int render_2d_RECT(int x, int y, int w, int h, std::tuple<int,int,int> col){
 
 
 int renderUI(){
+    if (!DEBUG_UI_ENABLED) {
+        return 0;
+    }
     /*for (int x=0;x<100;x++){
         for (int y=0;y<20;y++){
             WINDOWBUFFER.drawUI(x,y,255,255,255);
@@ -4440,6 +4543,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_LBUTTONDOWN:
             processEventButton(WINDOWDATA.input.lMouseButton, true);
         break;
+        case WM_MOUSEMOVE:
+            // lParam contains client-area coordinates. Keep these in the
+            // same top-left-origin convention used by the diagnostic picker.
+            WINDOWDATA.input.cursorX = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+            WINDOWDATA.input.cursorY = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+        break;
         case WM_LBUTTONUP:
             processEventButton(WINDOWDATA.input.lMouseButton, false);
         break;
@@ -4621,6 +4730,11 @@ void poll_events()
 
 
 namespace Graphics {
+
+    void set_debug_ui_enabled(bool enabled)
+    {
+        DEBUG_UI_ENABLED = enabled;
+    }
 
     namespace {
         Input public_input;
@@ -4964,6 +5078,18 @@ namespace Graphics {
         return static_cast<InstanceId>(items.size() - 1);
     }
 
+    bool RenderList::set_mesh(InstanceId instance, const Mesh& mesh)
+    {
+        if (instance >= items.size()) {
+            return false;
+        }
+        if (items[instance].mesh != &mesh) {
+            items[instance].mesh = &mesh;
+            ++items[instance].revision;
+        }
+        return true;
+    }
+
     bool RenderList::set_position(InstanceId instance, Vec3 position)
     {
         if (instance >= items.size()) {
@@ -5063,6 +5189,45 @@ namespace Graphics {
         if (rotation_radians.z != 0.0) {
             CAMERA3D.roll(rotation_radians.z);
         }
+    }
+
+    void reset_camera()
+    {
+        CAMERA3D.position = {0.0, 0.0, 0.0};
+        CAMERA3D.orientation = Quaternion::identity();
+        CAMERA3D.debug_rotation = {0.0, 0.0, 0.0};
+        ++camera_projection_revision;
+    }
+
+    void cursor_position(int& x, int& y)
+    {
+        x = WINDOWDATA.input.cursorX;
+        y = WINDOWDATA.input.cursorY;
+    }
+
+    Vec3 camera_position()
+    {
+        return {CAMERA3D.position.x, CAMERA3D.position.y, CAMERA3D.position.z};
+    }
+
+    Vec3 camera_rotation()
+    {
+        return {CAMERA3D.debug_rotation.x,
+                CAMERA3D.debug_rotation.y,
+                CAMERA3D.debug_rotation.z};
+    }
+
+    Vec3 camera_ray_direction(double screen_x, double screen_y)
+    {
+        const double ndc_x = (screen_x / WIDTH) * 2.0 - 1.0;
+        const double ndc_y = 1.0 - (screen_y / HEIGHT) * 2.0;
+        const ::Vec3 local_direction{
+            ndc_x / CAMERA3D.f,
+            ndc_y / CAMERA3D.f,
+            1.0};
+        const ::Vec3 world_direction =
+            normalize(rotateVec(CAMERA3D.orientation, local_direction));
+        return {world_direction.x, world_direction.y, world_direction.z};
     }
 
     const Input& get_input()
@@ -5361,6 +5526,75 @@ namespace Graphics {
             }
         }
         return hash;
+    }
+
+    uint64_t framebuffer_count_not_colour(uint32_t packed_rgb)
+    {
+        uint64_t count = 0;
+        const size_t pixel_count = static_cast<size_t>(WIDTH) * HEIGHT;
+        for (size_t i = 0; i < pixel_count; ++i) {
+            if ((WINDOWBUFFER.colour_buffer[i] & 0x00ffffffu) !=
+                (packed_rgb & 0x00ffffffu)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    bool framebuffer_save_bmp(const char* path)
+    {
+        if (path == nullptr) {
+            return false;
+        }
+
+        std::ofstream output(path, std::ios::binary);
+        if (!output) {
+            return false;
+        }
+
+        constexpr uint32_t width = WIDTH;
+        constexpr uint32_t height = HEIGHT;
+        constexpr uint32_t row_bytes = width * 3;
+        constexpr uint32_t pixel_bytes = row_bytes * height;
+        constexpr uint32_t file_bytes = 54 + pixel_bytes;
+
+        auto write_u16 = [&](uint16_t value) {
+            output.put(static_cast<char>(value & 0xffu));
+            output.put(static_cast<char>((value >> 8) & 0xffu));
+        };
+        auto write_u32 = [&](uint32_t value) {
+            for (int shift = 0; shift < 32; shift += 8) {
+                output.put(static_cast<char>((value >> shift) & 0xffu));
+            }
+        };
+
+        write_u16(0x4d42);
+        write_u32(file_bytes);
+        write_u16(0);
+        write_u16(0);
+        write_u32(54);
+        write_u32(40);
+        write_u32(width);
+        write_u32(height);
+        write_u16(1);
+        write_u16(24);
+        write_u32(0);
+        write_u32(pixel_bytes);
+        write_u32(0);
+        write_u32(0);
+        write_u32(0);
+        write_u32(0);
+
+        // The renderer stores rows bottom-up, matching a positive BMP height.
+        for (uint32_t y = 0; y < height; ++y) {
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint32_t pixel = WINDOWBUFFER.colour_buffer[y * width + x];
+                output.put(static_cast<char>(pixel & 0xffu));
+                output.put(static_cast<char>((pixel >> 8) & 0xffu));
+                output.put(static_cast<char>((pixel >> 16) & 0xffu));
+            }
+        }
+        return static_cast<bool>(output);
     }
 
     void present()

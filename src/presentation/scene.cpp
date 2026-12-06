@@ -1,0 +1,75 @@
+#include "scene.h"
+
+#include <stdexcept>
+
+namespace Rogu {
+
+void SceneManager::register_scene(SceneId id, Factory factory)
+{
+    factories[id] = std::move(factory);
+}
+
+void SceneManager::start(SceneId id, const SceneContext& scene_context)
+{
+    context = scene_context;
+    switch_to(id, SceneTransitionPolicy::Recreate);
+}
+
+SceneOutput SceneManager::update(const SceneInput& input)
+{
+    if (!active_scene) {
+        return {SceneAction::QuitRequested, std::nullopt,
+                SceneTransitionPolicy::Recreate};
+    }
+    return active_scene->update(input);
+}
+
+void SceneManager::apply(const SceneOutput& output)
+{
+    if (output.action == SceneAction::QuitRequested) {
+        return;
+    }
+    if (output.next_scene.has_value()) {
+        switch_to(*output.next_scene, output.transition_policy);
+    }
+}
+
+void SceneManager::render()
+{
+    if (active_scene) {
+        active_scene->render();
+    }
+}
+
+void SceneManager::switch_to(SceneId id, SceneTransitionPolicy policy)
+{
+    if (active_id == id && active_scene) {
+        return;
+    }
+
+    if (active_scene) {
+        active_scene->leave();
+        if (policy == SceneTransitionPolicy::Preserve && active_id.has_value()) {
+            preserved_scenes[*active_id] = std::move(active_scene);
+        } else {
+            active_scene.reset();
+        }
+    }
+
+    auto preserved = preserved_scenes.find(id);
+    if (policy == SceneTransitionPolicy::Preserve && preserved != preserved_scenes.end()) {
+        active_scene = std::move(preserved->second);
+        preserved_scenes.erase(preserved);
+    } else {
+        const auto factory = factories.find(id);
+        if (factory == factories.end()) {
+            throw std::runtime_error("Scene has no registered factory");
+        }
+        active_scene = factory->second();
+    }
+
+    active_id = id;
+    active_scene->enter(context);
+}
+
+} // namespace Rogu

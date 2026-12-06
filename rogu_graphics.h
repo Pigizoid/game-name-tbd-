@@ -24,6 +24,11 @@ namespace Graphics {
         Escape
     };
 
+    enum class MouseButton {
+        Left,
+        Right
+    };
+
     struct Vec3 {
         double x = 0.0;
         double y = 0.0;
@@ -147,6 +152,10 @@ namespace Graphics {
 
     const Input& get_input();
     void cursor_position(int& x, int& y);
+    bool mouse_button_pressed(MouseButton button);
+    void screen_size(int& width, int& height);
+    void draw_ui_rect(int x, int y, int width, int height, Colour colour);
+    void draw_ui_text(int x, int y, const char* text, Colour colour, int scale = 3);
     Vec3 camera_position();
     Vec3 camera_rotation();
     Vec3 camera_ray_direction(double screen_x, double screen_y);

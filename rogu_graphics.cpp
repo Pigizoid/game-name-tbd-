@@ -5205,6 +5205,85 @@ namespace Graphics {
         y = WINDOWDATA.input.cursorY;
     }
 
+    bool mouse_button_pressed(MouseButton button)
+    {
+        const ::Button& mouse = button == MouseButton::Left
+            ? WINDOWDATA.input.lMouseButton
+            : WINDOWDATA.input.rMouseButton;
+        return mouse.pressed != 0;
+    }
+
+    void screen_size(int& width, int& height)
+    {
+        width = WIDTH;
+        height = HEIGHT;
+    }
+
+    void draw_ui_rect(int x, int y, int width, int height, Colour colour)
+    {
+        render_2d_RECT(x, y, width, height,
+                       std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+    }
+
+    void draw_ui_text(int x, int y, const char* text, Colour colour, int scale)
+    {
+        if (text == nullptr || scale <= 0) {
+            return;
+        }
+
+        // Small built-in 5x7 font for prototype UI labels. This keeps title
+        // screen text in the framebuffer and avoids coupling game UI to GDI.
+        static const char* glyphs[27][7] = {
+            {"01110", "10001", "10001", "11111", "10001", "10001", "10001"}, // A
+            {"11110", "10001", "10001", "11110", "10001", "10001", "11110"}, // B
+            {"01111", "10000", "10000", "10000", "10000", "10000", "01111"}, // C
+            {"11110", "10001", "10001", "10001", "10001", "10001", "11110"}, // D
+            {"11111", "10000", "10000", "11110", "10000", "10000", "11111"}, // E
+            {"11111", "10000", "10000", "11110", "10000", "10000", "10000"}, // F
+            {"01111", "10000", "10000", "10111", "10001", "10001", "01111"}, // G
+            {"10001", "10001", "10001", "11111", "10001", "10001", "10001"}, // H
+            {"11111", "00100", "00100", "00100", "00100", "00100", "11111"}, // I
+            {"00111", "00010", "00010", "00010", "10010", "10010", "01100"}, // J
+            {"10001", "10010", "10100", "11000", "10100", "10010", "10001"}, // K
+            {"10000", "10000", "10000", "10000", "10000", "10000", "11111"}, // L
+            {"10001", "11011", "10101", "10101", "10001", "10001", "10001"}, // M
+            {"10001", "11001", "10101", "10011", "10001", "10001", "10001"}, // N
+            {"01110", "10001", "10001", "10001", "10001", "10001", "01110"}, // O
+            {"11110", "10001", "10001", "11110", "10000", "10000", "10000"}, // P
+            {"01110", "10001", "10001", "10001", "10101", "10010", "01101"}, // Q
+            {"11110", "10001", "10001", "11110", "10100", "10010", "10001"}, // R
+            {"01111", "10000", "10000", "01110", "00001", "00001", "11110"}, // S
+            {"11111", "00100", "00100", "00100", "00100", "00100", "00100"}, // T
+            {"10001", "10001", "10001", "10001", "10001", "10001", "01110"}, // U
+            {"10001", "10001", "10001", "10001", "10001", "01010", "00100"}, // V
+            {"10001", "10001", "10001", "10101", "10101", "10101", "01010"}, // W
+            {"10001", "10001", "01010", "00100", "01010", "10001", "10001"}, // X
+            {"10001", "10001", "01010", "00100", "00100", "00100", "00100"}, // Y
+            {"11111", "00001", "00010", "00100", "01000", "10000", "11111"}, // Z
+            {"00000", "00000", "00000", "00000", "00000", "00000", "00000"}  // space
+        };
+
+        for (int character_index = 0; text[character_index] != '\0'; ++character_index) {
+            char character = text[character_index];
+            if (character >= 'a' && character <= 'z') {
+                character = static_cast<char>(character - 'a' + 'A');
+            }
+            const int glyph_index = character == ' ' ? 26 : character - 'A';
+            if (glyph_index < 0 || glyph_index >= 27) {
+                continue;
+            }
+            for (int row = 0; row < 7; ++row) {
+                for (int column = 0; column < 5; ++column) {
+                    if (glyphs[glyph_index][row][column] == '1') {
+                        render_2d_RECT(x + character_index * 6 * scale + column * scale,
+                                       y + (6 - row) * scale, scale, scale,
+                                       std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+                    }
+                }
+            }
+        }
+    }
+
     Vec3 camera_position()
     {
         return {CAMERA3D.position.x, CAMERA3D.position.y, CAMERA3D.position.z};

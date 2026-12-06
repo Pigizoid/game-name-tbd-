@@ -1,0 +1,102 @@
+#pragma once
+
+#include "../content/content_registry.h"
+#include "../game/game_state.h"
+#include "../../rogu_graphics.h"
+
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+
+namespace Rogu {
+
+enum class SceneId
+{
+    Title,
+    TestCube
+};
+
+enum class SceneKey
+{
+    W, A, S, D, Z, X, U, H, J, K, Y, I, Escape,
+    Count
+};
+
+struct SceneInput
+{
+    double delta_time = 0.0;
+    int mouse_x = 0;
+    int mouse_y = 0;
+    bool left_mouse_pressed = false;
+    bool left_mouse_released = false;
+    std::array<bool, static_cast<std::size_t>(SceneKey::Count)> keys_down{};
+
+    bool key_down(SceneKey key) const
+    {
+        return keys_down[static_cast<std::size_t>(key)];
+    }
+};
+
+enum class SceneAction
+{
+    None,
+    PlayRequested,
+    SettingsRequested,
+    BackRequested,
+    QuitRequested
+};
+
+enum class SceneTransitionPolicy
+{
+    Recreate,
+    Preserve
+};
+
+struct SceneOutput
+{
+    SceneAction action = SceneAction::None;
+    std::optional<SceneId> next_scene;
+    SceneTransitionPolicy transition_policy = SceneTransitionPolicy::Recreate;
+};
+
+struct SceneContext
+{
+    GameState* game_state = nullptr;
+    ContentRegistry* content = nullptr;
+};
+
+class Scene
+{
+public:
+    virtual ~Scene() = default;
+
+    virtual void enter(const SceneContext& context) = 0;
+    virtual void leave() = 0;
+    virtual SceneOutput update(const SceneInput& input) = 0;
+    virtual void render() = 0;
+};
+
+class SceneManager
+{
+public:
+    using Factory = std::function<std::unique_ptr<Scene>()>;
+
+    void register_scene(SceneId id, Factory factory);
+    void start(SceneId id, const SceneContext& context);
+    SceneOutput update(const SceneInput& input);
+    void apply(const SceneOutput& output);
+    void render();
+
+private:
+    void switch_to(SceneId id, SceneTransitionPolicy policy);
+
+    SceneContext context;
+    std::map<SceneId, Factory> factories;
+    std::map<SceneId, std::unique_ptr<Scene>> preserved_scenes;
+    std::unique_ptr<Scene> active_scene;
+    std::optional<SceneId> active_id;
+};
+
+} // namespace Rogu

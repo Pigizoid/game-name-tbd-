@@ -1,0 +1,36 @@
+#pragma once
+
+#include "types.h"
+
+#include <deque>
+
+namespace Rogu {
+
+enum class ActivationCause
+{
+    Direct,
+    Event,
+    Chain
+};
+
+struct Activation
+{
+    PetId pet = 0;
+    GridPosition tile;
+    ActivationCause cause = ActivationCause::Direct;
+};
+
+class ActivationQueue
+{
+public:
+    void push(Activation activation);
+    bool empty() const;
+    std::size_t size() const;
+    Activation pop();
+    void clear();
+
+private:
+    std::deque<Activation> pending;
+};
+
+} // namespace Rogu

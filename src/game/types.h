@@ -1,0 +1,72 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Rogu {
+
+using ResourceId = std::uint32_t;
+using PetId = std::uint32_t;
+using TileId = std::uint32_t;
+
+struct GridPosition
+{
+    int x = 0;
+    int y = 0;
+
+    bool operator==(const GridPosition& other) const
+    {
+        return x == other.x && y == other.y;
+    }
+};
+
+struct CombatStats
+{
+    int health = 1;
+    int max_health = 1;
+    int attack = 0;
+    int defence = 0;
+};
+
+struct Tile
+{
+    TileId id = 0;
+    std::array<std::optional<ResourceId>, 4> sockets{};
+    int energy = 100;
+    bool stunned = false;
+};
+
+struct PetGrid
+{
+    int width = 0;
+    int height = 0;
+    std::vector<std::optional<Tile>> cells;
+
+    bool contains(GridPosition position) const
+    {
+        return position.x >= 0 && position.x < width &&
+               position.y >= 0 && position.y < height;
+    }
+
+    std::optional<Tile>& at(GridPosition position)
+    {
+        return cells[static_cast<std::size_t>(position.y * width + position.x)];
+    }
+
+    const std::optional<Tile>& at(GridPosition position) const
+    {
+        return cells[static_cast<std::size_t>(position.y * width + position.x)];
+    }
+};
+
+struct PetState
+{
+    PetId id = 0;
+    CombatStats stats;
+    PetGrid grid;
+};
+
+} // namespace Rogu

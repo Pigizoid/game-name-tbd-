@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <limits>
 #include <cstdlib>
+#include <string>
 
 //NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
 //PRF: Compile with g++ -O3 -DNDEBUG -DENABLE_RASTER_PROFILING=1 -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu_profile.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
 //BENCH: Run rogu.exe --benchmark [frames] for a fixed-scene median/p95 render benchmark.
 //      Run rogu.exe --benchmark-dynamic [frames] to animate the existing 10% test set.
+//      Run rogu.exe --benchmark-terrain [frames] for the terrain benchmark.
+//      Run rogu.exe --terrain for an interactive terrain scene.
 // -------------------------
 // GAME STATE
 // -------------------------
@@ -52,16 +55,134 @@ std::array<Graphics::Mesh, 8> benchmark_cube_meshes;
 Graphics::Mesh benchmark_white_cube_mesh;
 
 Graphics::RenderList benchmark_render_list;
+Graphics::RenderList terrain_benchmark_render_list;
+Graphics::Mesh terrain_benchmark_mesh;
 std::vector<Graphics::InstanceId> benchmark_instance_ids;
 std::vector<Graphics::Transform> benchmark_base_transforms;
 std::vector<size_t> benchmark_mesh_indices;
 double benchmark_animation_time = 0.0;
 size_t hovered_benchmark_index = SIZE_MAX;
+bool terrain_benchmark_mode = false;
 
 Graphics::Mesh seam_test_mesh;
 
+double terrain_gradient(int ix, int iz)
+{
+    // A cheap deterministic gradient lookup keeps the terrain benchmark
+    // reproducible without pulling in a random-number implementation.
+    uint32_t hash = static_cast<uint32_t>(ix) * 0x45d9f3bu;
+    hash ^= static_cast<uint32_t>(iz) * 0x119de1f3u;
+    hash ^= hash >> 16;
+    hash *= 0x45d9f3bu;
+    hash ^= hash >> 16;
+    return (hash / 4294967296.0) * 6.28318530717958647692;
+}
+
+double terrain_perlin(double x, double z)
+{
+    const int x0 = static_cast<int>(std::floor(x));
+    const int z0 = static_cast<int>(std::floor(z));
+    const double tx = x - x0;
+    const double tz = z - z0;
+    const auto fade = [](double value) {
+        return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
+    };
+    const auto dot = [](double dx, double dz, double gx, double gz) {
+        return dx * gx + dz * gz;
+    };
+    const double a = terrain_gradient(x0, z0);
+    const double b = terrain_gradient(x0 + 1, z0);
+    const double c = terrain_gradient(x0, z0 + 1);
+    const double d = terrain_gradient(x0 + 1, z0 + 1);
+    const double ax = std::cos(a * 3.14159265358979323846);
+    const double az = std::sin(a * 3.14159265358979323846);
+    const double bx = std::cos(b * 3.14159265358979323846);
+    const double bz = std::sin(b * 3.14159265358979323846);
+    const double cx = std::cos(c * 3.14159265358979323846);
+    const double cz = std::sin(c * 3.14159265358979323846);
+    const double dx = std::cos(d * 3.14159265358979323846);
+    const double dz = std::sin(d * 3.14159265358979323846);
+    const double u = fade(tx);
+    const double v = fade(tz);
+    const double top = (1.0 - u) * dot(tx, tz, ax, az) +
+                       u * dot(tx - 1.0, tz, bx, bz);
+    const double bottom = (1.0 - u) * dot(tx, tz - 1.0, cx, cz) +
+                          u * dot(tx - 1.0, tz - 1.0, dx, dz);
+    return (1.0 - v) * top + v * bottom;
+}
+
+double terrain_height(double x, double z)
+{
+    // Broad rolling terrain plus a smaller octave for visible topology.
+    return terrain_perlin(x * 0.055, z * 0.055) * 8.0 +
+           terrain_perlin(x * 0.13 + 17.0, z * 0.13 - 9.0) * 2.5;
+}
+
+void build_terrain_benchmark_scene()
+{
+    constexpr int cells_x = 346;
+    constexpr int cells_z = 346;
+    constexpr double spacing = 0.5;
+    constexpr double start_z = 8.0;
+    terrain_benchmark_mesh = {};
+    terrain_benchmark_mesh.vertices.reserve(static_cast<size_t>(cells_x + 1) * (cells_z + 1));
+    terrain_benchmark_mesh.triangles.reserve(static_cast<size_t>(cells_x) * cells_z * 2);
+    terrain_benchmark_mesh.triangle_colours.reserve(static_cast<size_t>(cells_x) * cells_z * 2);
+    terrain_benchmark_mesh.colour = {92, 150, 76, 1.0};
+    terrain_benchmark_mesh.material.base_colour = terrain_benchmark_mesh.colour;
+
+    double minimum_height = std::numeric_limits<double>::max();
+    double maximum_height = std::numeric_limits<double>::lowest();
+    for (int z = 0; z <= cells_z; ++z) {
+        for (int x = 0; x <= cells_x; ++x) {
+            const double world_x = (x - cells_x * 0.5) * spacing;
+            const double world_z = start_z + z * spacing;
+            const double height = terrain_height(world_x, world_z);
+            minimum_height = std::min(minimum_height, height);
+            maximum_height = std::max(maximum_height, height);
+            terrain_benchmark_mesh.vertices.push_back({world_x, height, world_z});
+        }
+    }
+    const int row_width = cells_x + 1;
+    for (int z = 0; z < cells_z; ++z) {
+        for (int x = 0; x < cells_x; ++x) {
+            const int a = z * row_width + x;
+            const int b = a + 1;
+            const int c = a + row_width;
+            const int d = c + 1;
+            // Both triangles face upward; the shared vertices make this a
+            // connected terrain surface rather than many independent meshes.
+            terrain_benchmark_mesh.triangles.push_back({a, c, b});
+            terrain_benchmark_mesh.triangles.push_back({b, c, d});
+            const double first_height = (terrain_benchmark_mesh.vertices[a].y +
+                                         terrain_benchmark_mesh.vertices[b].y +
+                                         terrain_benchmark_mesh.vertices[c].y) / 3.0;
+            const double second_height = (terrain_benchmark_mesh.vertices[b].y +
+                                          terrain_benchmark_mesh.vertices[c].y +
+                                          terrain_benchmark_mesh.vertices[d].y) / 3.0;
+            const double height_range = std::max(maximum_height - minimum_height, 1e-9);
+            const auto height_colour = [&](double height) {
+                const int value = static_cast<int>(std::round(
+                    std::clamp((height - minimum_height) / height_range, 0.0, 1.0) * 255.0));
+                return Graphics::Colour{value, value, value, 1.0};
+            };
+            terrain_benchmark_mesh.triangle_colours.push_back(height_colour(first_height));
+            terrain_benchmark_mesh.triangle_colours.push_back(height_colour(second_height));
+        }
+    }
+
+    terrain_benchmark_render_list.submit(terrain_benchmark_mesh, {});
+    std::cout << "terrain-benchmark: grid=" << cells_x + 1 << "x" << cells_z + 1
+              << " vertices=" << terrain_benchmark_mesh.vertices.size()
+              << " triangles=" << terrain_benchmark_mesh.triangles.size() << "\n";
+}
+
 void build_benchmark_scene()
 {
+    if (terrain_benchmark_mode) {
+        build_terrain_benchmark_scene();
+        return;
+    }
     const std::array<Graphics::Colour, 8> colours = {{
         {255, 64, 64}, {64, 255, 64}, {64, 128, 255}, {255, 220, 64},
         {220, 64, 255}, {64, 240, 220}, {255, 128, 64}, {190, 190, 190}
@@ -435,7 +556,8 @@ void update_game()
 
 void render_game()
 {
-    Graphics::render(benchmark_render_list);
+    Graphics::render(terrain_benchmark_mode
+        ? terrain_benchmark_render_list : benchmark_render_list);
 }
 
 
@@ -497,9 +619,13 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    terrain_benchmark_mode = argc >= 2 &&
+        (std::string(argv[1]) == "--benchmark-terrain" ||
+         std::string(argv[1]) == "--terrain");
     build_benchmark_scene();
 
     if (argc >= 2 && (std::string(argv[1]) == "--benchmark" ||
+                      std::string(argv[1]) == "--benchmark-terrain" ||
                       std::string(argv[1]) == "--benchmark-dynamic")) {
         int frame_count = 600;
         if (argc >= 3) {

@@ -5334,7 +5334,9 @@ namespace Graphics {
             if (cached.revision != mesh.revision) {
                 cached.triangles.clear();
 
-                for (const std::array<int, 3>& indices : mesh.triangles) {
+                for (size_t triangle_index = 0;
+                     triangle_index < mesh.triangles.size(); ++triangle_index) {
+                    const std::array<int, 3>& indices = mesh.triangles[triangle_index];
                     if (indices[0] < 0 || indices[1] < 0 || indices[2] < 0 ||
                         indices[0] >= static_cast<int>(mesh.vertices.size()) ||
                         indices[1] >= static_cast<int>(mesh.vertices.size()) ||
@@ -5347,10 +5349,12 @@ namespace Graphics {
                         return std::tuple<double, double, double>(value.x, value.y, value.z);
                     };
 
+                    const Colour& colour = mesh.triangle_colours.size() == mesh.triangles.size()
+                        ? mesh.triangle_colours[triangle_index] : mesh.colour;
                     cached.triangles.push_back(::create_basic_tri(
                         vertex(indices[0]), vertex(indices[1]), vertex(indices[2]),
                         std::tuple<int, int, int, double>(
-                            mesh.colour.r, mesh.colour.g, mesh.colour.b, mesh.colour.a)
+                            colour.r, colour.g, colour.b, colour.a)
                     ));
 
                     ::Triangle3D& triangle = cached.triangles.back();

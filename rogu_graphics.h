@@ -79,6 +79,8 @@ namespace Graphics {
     struct Mesh {
         std::vector<Vec3> vertices;
         std::vector<std::array<int, 3>> triangles;
+        // Optional flat colour per triangle. Empty means use colour for all.
+        std::vector<Colour> triangle_colours;
         Colour colour;
         uint64_t revision = 0;
         // Optional UVs indexed like vertices. Empty means flat-colour mesh.

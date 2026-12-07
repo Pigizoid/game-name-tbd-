@@ -1,0 +1,412 @@
+# Game Concept Spec Sheet
+
+**Status:** Living early-design specification  
+**Last updated:** 27 November 2026  
+**Scope:** Core construction, resource management, progression, team formation, characters and combat. Confirmed decisions are separated from tentative ideas and unresolved questions.
+
+## 1. Core Concept
+
+The game is a roguelike auto-battler built around constructing programmable combat engines from modular resources and tiles, arranging those engines on uniquely shaped pets, and combining pets into a team.
+
+Pets are both **combatants** and **physical platforms for engine construction**. Their innate stats give them individual combat characteristics, while their grid shape and capacity determine what kind of engine can be built on them.
+
+The player also manages a limited supply of resources between encounters, chooses a route through each area, and prepares their team before automated turn-based battles.
+
+### Core hierarchy
+
+**Resources → Tiles → Pets → Team**
+
+- **Resources** provide individual triggers and outcomes.
+- **Tiles** combine resources into programmable units.
+- **Pets** provide spatial layouts for tiles and act as combatants.
+- **Team** combines multiple pets, their engines, their formation positions and potentially team-wide effects.
+- **Character** owns the pets and determines character-specific bonuses and available pre-battle actions.
+
+## 2. Resources, Tiles and Storage
+
+### Resources
+
+Resources are the component-level building blocks used to construct tiles. There are two resource types:
+
+1. **Triggers** define when a tile activates.
+2. **Outcomes** define what happens when a tile activates.
+
+Targets are defined by outcome resources rather than by a separate targeting resource type. For example, an outcome can specify attacking the front enemy or directly triggering the tile above.
+
+- Resources are acquired throughout an area, including from events and guaranteed random drops after battles.
+- Resources collected during an area are gathered before the player makes their final selection of what to retain.
+- At the end-of-area well, the player chooses which resources to bring to the craft zone to keep, subject to the bucket's capacity.
+- Resources are the only inventory category stored in the well bucket.
+- Resources stored at the craft zone are kept there, making them permanent loot the player can toy with.
+
+### Tiles
+
+- A tile can contain up to **four resource sockets**.
+- All four sockets are interchangeable; there are no fixed socket roles.
+- Any combination of trigger and outcome resources can be placed on a tile.
+- Multiple triggers use **OR logic**: when any one of the tile's trigger conditions occurs, the tile activates.
+- Multiple outcomes all execute when the tile activates.
+- Outcomes execute in socket order.
+- Tiles are the primary programmable units of a pet's engine.
+- A tile can be directly activated by another tile even if its own trigger conditions have not occurred.
+- Tiles have their own storage, separate from resources in the well bucket.
+
+### Tile recycling
+
+- A tile made entirely from common resources can be recycled freely, returning its resources.
+- A tile containing rare resources requires a special event to recycle. (Getting a one time token to use when crafting)
+- Tiles can be freely rearranged and rebuilt during a craft phase; crafting itself is not intended to impose additional rearrangement costs. Only locked in once moving to next location
+
+## 3. The Well Bucket
+
+The well bucket is a central resource-management mechanic and a thematic part of the game's identity.
+
+Players can collect many resources during an area, but cannot bring all of them forward. At the well, they choose which resources are worth keeping for the next craft phase.
+
+- The bucket has limited capacity. **16 resources** is an example capacity, not necessarily a final value.
+- Players choose what to retain after collecting the area's available resources, rather than having to make a keep/discard decision after every individual drop.
+- The selection matters because many resources may be useful in isolation but may not fit the player's current build or plans.
+- The bucket's contents determine which resources are available for crafting in the next area.
+- Capacity may be affected by future upgrades or mechanics, if designed.
+
+The well's theme is that it brings up what the player needs to survive, but its limited capacity forces meaningful choices.
+
+### Separate storage categories
+
+| Category | Storage |
+|---|---|
+| Resources | Well bucket |
+| Tiles | Separate tile storage |
+| Trinkets | Separate trinket storage |
+| Consumable player items | Separate consumable storage |
+
+Tiles, trinkets and consumable player items do not take up space in the well bucket.
+
+## 4. Pet Construction and Grid Layout
+
+### Grid shape and size
+
+- Each pet has a defined square-grid layout and a construction capacity.
+- Pets can differ in dimensions, footprint, shape and available tile space.
+- Empty grid spaces are allowed.
+- Any cell in a pet's available grid can hold a tile.
+- Tile rotation is not needed.
+- Grid capacity has no universal hard maximum; items, events and other effects may add space.
+
+### Capacity and rarity
+
+Pet rarity is associated with typical construction capacity:
+
+| Rarity | Average grid capacity |
+|---|---:|
+| Common | 5 cells |
+| Rare | 10 cells |
+
+These are averages rather than fixed values. Individual pets may differ.
+
+### Tile placement
+
+- Tiles can be placed in any available grid cell.
+- Strategic placement is about which tiles are near one another and how their effects can form useful chains.
+- Placement is both a capacity puzzle and a programming puzzle.
+
+## 5. Tile Connections and Activation
+
+The grid defines spatial relationships between tiles, but tiles do not need to be physically connected in order to function.
+
+### Resource roles and tile behaviour
+
+- **Triggers** define when a tile activates.
+- **Outcomes** define what happens when a tile activates.
+- A tile has up to four interchangeable resource sockets and can contain any combination of triggers and outcomes. (including less than four)
+- Multiple triggers behave as an OR gate. Any matching trigger event activates the tile.
+- Every matching event can cause a separate activation. For example, if a tile listens for both an attack and damage, two attacks and one damage event can cause three activations in the same turn.
+- All outcomes on an activation execute, in socket order.
+- Outcome resources define their own targets. Targeting is not a separate resource category.
+
+### Directional activation
+
+- Tile effects can refer to other tiles by relative position.
+- Triggers and directional references can include diagonal positions.
+- The surrounding eight grid positions are relevant: up, down, left, right and the four diagonals.
+- Example: an outcome might say **“trigger the tile to the left.”**
+- Placement matters because the same collection of tiles can behave differently depending on their arrangement.
+
+### Long-range and group activation
+
+- Long-range and group targeting are specified by the relevant **outcome resource**.
+- If an outcome does not specify a target rule, its default targeting is **nearest + frontmost**.
+- Rare resources or tiles may provide unusual targeting rules and enable more distant or group activations.
+
+### Event listening versus direct activation
+
+Two mechanisms should remain conceptually distinct:
+
+1. **Event listening:** A tile activates when one of its specified trigger events occurs, potentially regardless of where that event happens.
+2. **Direct tile activation:** An outcome explicitly triggers another tile, such as a tile in a specified relative position.
+
+Direct activation bypasses the target tile's normal trigger conditions. The target tile activates even if none of its own triggers occurred. A tile is allowed to trigger itself.
+
+### Queued activation and chains
+
+- Directly triggered tiles are added to an activation queue rather than executing immediately.
+- The queue is **first in, first out (FIFO)**.
+- The currently executing tile finishes all of its outcomes, in socket order, before the next queued tile executes.
+- If multiple tiles are triggered, they are queued in the order in which they were triggered.
+- Tiles triggered by queued activations are added to the end of the queue.
+- A tile can be queued and activated multiple times in the same turn; each queued activation is a separate activation.
+
+### Empty and out-of-bounds targets
+
+- If an activation targets an empty grid cell or a position outside the pet's grid, nothing happens by default.
+- A tile or effect may have a special trigger or rule that changes this behaviour.
+
+### Energy
+
+- Each tile has a normal per-turn energy value of **100**.
+- Each executed outcome costs **1 energy** from the tile executing it. Some outcomes may cost more than 1.
+- An activation executes all of its outcomes, even if doing so takes the tile's energy below zero. Outcomes are not partially skipped because the tile cannot afford the entire activation.
+- Once a tile's energy is depleted (zero or below), it cannot activate again unless energy is restored to it.
+- Energy can be transferred between tiles through outcome resources. An energy-transfer outcome costs the source tile 1 energy and restores 1 energy to the target tile.
+- Energy is redistributed rather than generated: an energy-transfer outcome does not create net energy.
+- A tile can temporarily exceed 100 energy through energy transfers. This overflow is allowed during the turn.
+- Each tile's energy resets to 100 at the beginning of each new turn.
+- Each pet also has a global per-turn trigger/activation safeguard equal to **10 times the pet's total tile energy**. This is intended to stop runaway or infinite activation chains while still allowing unusually large chains to produce a substantial payoff. The exact counting convention for this safeguard remains to be specified.
+
+## 6. Pet Identity and Discovery
+
+Pets are found entities with unique physical layouts.
+
+A pet's identity comes from:
+- Its grid dimensions, shape and construction capacity.
+- Its innate combat stats.
+- Potentially, its initial tiles or trinkets when discovered.
+
+Pets may be found with preloaded tiles or trinkets. This can make a found pet feel distinctive and give it an immediately interesting starting build.
+
+However:
+- Tiles and trinkets are not exclusive to a particular pet.
+- A pet's starting contents do not define a permanent class or exclusive ability set.
+- The player can dismantle and rebuild its engine during craft phases, subject to the rare-resource recycling rule.
+- The pet's underlying shape and innate stats remain part of its identity.
+
+Pets have their own innate combat stats, while tiles can add to or modify those stats. This allows two pets with similar construction capacity to have different combat potential.
+
+## 7. Trinkets and Other Equipment
+
+Trinkets provide special passive effects. They are stored separately from resources and do not use well bucket capacity.
+
+Possible trinket effects include:
+- +10 HP.
+- Heal 1 HP each turn.
+- Trigger every outcome twice.
+- Other pet-specific buffs or engine-modifying effects.
+
+These examples illustrate the range of possible effects; they are not an exhaustive or final item list.
+
+Items, events and other effects may also increase a pet's available grid capacity. Trinkets may contribute to team capacity or other character/team mechanics where specified.
+
+## 8. Team Formation
+
+### Team size
+
+- The player starts with space for up to **three pets**.
+- Additional formation capacity may be gained through trinkets, character classes or other effects.
+- There is currently no specified universal maximum once capacity increases are considered.
+
+### Formation and positioning
+
+Formation is inspired by **Super Auto Pets**.
+
+- Pets occupy positions in the player's formation.
+- Position affects which pet is targeted by enemies.
+- Front-positioned pets are normally attacked first.
+- Some enemy effects can bypass the front line.
+- When a front pet dies, the next pet automatically moves forward.
+- Position can also affect which pets buff or otherwise interact with one another.
+
+All characters can rearrange pet positions.
+
+## 9. Characters
+
+The character is the owner of the pets.
+
+- All characters can swap or rearrange pet positions.
+- Characters may provide bonuses that affect a pet or the team.
+- Character selection determines which special actions are available before battle.
+- Players may also hold special one-time items or use special actions before an auto-battle begins.
+
+The exact character roster, character progression and complete rules for pre-battle actions remain under design.
+
+## 10. Combat
+
+Combat is an automated, turn-based system inspired by **Super Auto Pets**.
+
+### Turn structure
+
+Start of turn: player may do special actions, rearange pet order or use items
+
+Each combat round currently follows this order:
+
+1. **Player phase:** All surviving player pets act.
+2. **Enemy phase:** All surviving enemies act.
+3. Once all enemy attacks and actions are finished, the turn ends and the next turn begins.
+
+Tile energy resets to 100 at the beginning of each new turn. Energy does not reset between individual pet actions or between actions within the same player or enemy phase.
+
+### Pet actions and targeting
+
+- All surviving pets can attack.
+- By default, a pet attacks the first enemy.
+- A pet's tile effects or other special rules can specify a different target or action.
+- Tiles can add stats, cause effects, and apply buffs or debuffs.
+- Pet innate stats and tile effects both contribute to combat performance.
+
+### Enemy actions and targeting
+
+- Enemies normally target the frontmost player pet.
+- Some enemies can bypass the frontline through special effects.
+- Enemy targeting and behaviour are determined by their stats and effect lists.
+
+### Enemy information and hidden construction
+
+- Enemies have ordinary combat stats and effect lists.
+- The player does not directly see an enemy's tile construction before battle.
+- The information presented should still give the player enough of an indication to prepare intelligently.
+
+This preserves uncertainty while allowing informed preparation.
+
+### Battle outcomes and pet recovery
+
+- If all enemies are defeated, the player wins.
+- If all player pets are defeated, the player loses.
+- If the player wins, fallen pets revive at the end of the battle.
+
+Pets therefore can be defeated during an encounter without necessarily being permanently lost from the run.
+
+### Tile manipulation during combat
+
+Tiles are not normally individually damaged or destroyed when their pet takes damage. Special battle effects may nevertheless manipulate them.
+
+Potential effects include:
+- Stun or temporarily disable a tile.
+- Suppress or otherwise modify a tile's function.
+- Redirect or temporarily steal a tile.
+- Enhance a tile for a duration.
+- Sacrifice a tile to produce a powerful effect.
+- Clone a tile, potentially temporarily or permanently.
+
+These are possible special mechanics rather than a confirmed complete feature list. They should remain relatively exceptional so that the player's constructed engine remains dependable.
+
+## 11. Area Structure and Run Progression
+
+### Area loop
+
+An area consists of one complete progression loop:
+
+**Craft → Event → Battle → Loot → Well / Bucket → Craft (next area)**
+
+- **Craft:** Use retained resources to construct, rearrange and recycle tiles.
+- **Event:** Resolve an event or special encounter.
+- **Battle:** Fight an enemy team.
+- **Loot:** Collect resources and other rewards.
+- **Well / Bucket:** Choose which collected resources to retain for the next area, within the bucket's capacity.
+- The next area begins with another craft phase.
+
+The event and battle locations may sometimes have special variations. For example, an event may contain a special battle, resulting in two battles during that area.
+
+### Choosing locations
+
+- At each location choice, the player is presented with **three options**.
+- All three options are the same type of location.
+- For example, when choosing an event, the player chooses between three different events; when choosing a battle, the player chooses between three different battles.
+- The player does not choose between unrelated location types at the same choice point.
+- Rare or special choices may occasionally appear.
+
+This creates route choice while preserving the intended sequence of location types.
+
+### Difficulty and bosses
+
+- Enemies become stronger as the run progresses.
+- A boss may appear approximately every third area (roughly every third regular battle).
+- The exact boss cadence is not final.
+
+### Run endpoint and endless mode
+
+- An endpoint around **Area 20** is being considered.
+- Endless mode may become available after the normal endpoint.
+- Secret endings are possible.
+- The exact ending structure and area count are not final.
+
+### Unlocks and meta-progression
+
+- New characters and other content may unlock during runs by performing special actions or meeting particular conditions.
+- The design intention is to avoid meta currency and grind-based permanent progression.
+- Unlocks should reward accomplishing something interesting, rather than simply repeating runs to accumulate currency.
+
+## 12. Established Design Principles
+
+1. **Pets are both combatants and engine platforms.** Their innate stats provide combat identity, while their grid layout determines construction possibilities.
+2. **Tiles are programmable units.** Their triggers and outcomes determine their behaviour.
+3. **Placement creates strategy.** The arrangement of tiles determines which spatial activation chains are possible.
+4. **The grid stays readable.** Use a square grid while allowing diagonal relationships.
+5. **The grid is permissive.** Empty spaces are allowed, and any available cell can hold a tile.
+6. **Pets are the combatants.** HP and defence belong to the pet as a whole, not to each individual tile.
+7. **Engine disruption is deliberate, not routine.** Tile stun, sacrifice, cloning and similar effects are special mechanics rather than the standard result of taking damage.
+8. **Found pets can have character without exclusive content.** Starting tiles or trinkets can create a distinctive discovery, while remaining reusable elsewhere.
+9. **Resource capacity creates meaningful choices.** Players collect resources first, then decide what is worth retaining in the limited well bucket.
+10. **The player builds before the battle, then watches the engine operate.** Construction and pre-battle preparation provide agency within automated combat.
+11. **Run unlocks should reward achievements, not grinding.** Avoid a meta-currency loop that encourages repetition for its own sake.
+
+## 13. Open Design Questions
+
+These questions remain unresolved or only partially specified.
+
+### Pet and grid details
+
+- What are the exact grid dimensions and shapes of individual pets?
+- Are pet grid shapes always contiguous, or can they contain separated sections?
+- What are the exact base-stat ranges and how do pet rarity and species relate to innate HP, attack and defence?
+- Can grid capacity be increased without limit in practice, or should individual effects have constraints?
+
+### Tiles and resources
+
+- What are the full catalogue of trigger and outcome resources and their individual rules?
+- What is the exact construction recipe for a tile, including whether all four sockets must be filled or may be empty?
+- What exact counting convention is used for the pet-wide safeguard of 10 times total tile energy?
+- Can resources be upgraded or transformed?
+- What precisely qualifies as a common-only tile versus a tile containing rare resources for recycling purposes?
+- How are resources and other loot presented and collected during an area?
+
+### Combat
+
+- What are the exact attack, defence, damage and healing calculations?
+- Do pets have a fixed attack order within the player phase, and what determines that order?
+- When do tile triggers resolve within a pet's action and across the whole player phase?
+- How are buffs, debuffs, stun durations and other status effects timed?
+- How are enemy stats and effect lists communicated to the player before battle?
+
+### Characters, items and progression
+
+- What are the exact rules and limits for pre-battle actions?
+- Are one-time player items used before battle only, or can they be used during battle too?
+- What are the full rules for trinket slots, stacking and duplicate effects?
+- What is the final area and boss cadence?
+- What are the conditions for secret endings and character unlocks?
+- What happens to the run after the normal endpoint, and how does endless mode scale?
+
+## 14. Current Working Model
+
+The player selects a character who owns a team of pets. Each pet has innate combat stats and a distinctive grid layout, with capacity generally averaging around five cells for Common pets and ten for Rare pets. The player constructs each pet's engine by arranging tiles made from resources. Each tile has up to four interchangeable sockets containing trigger and/or outcome resources. Triggers use OR logic, and every matching event can cause an activation. All outcomes execute in socket order. Outcomes define their own targets and can directly activate other tiles through spatial relationships, including diagonals. Direct activations are processed through a FIFO queue, and can bypass the target tile's own triggers. Tiles have a 100-energy baseline per turn; outcomes cost energy, energy can be transferred between tiles, and temporary overflow or negative energy is allowed. A pet-wide safeguard limits runaway activation chains. Trinkets provide passive effects and may modify pets or their engines.
+
+The run proceeds through repeated areas. Each area contains a craft phase, an event, a battle, loot collection and a well interaction. At the well, the player chooses which resources to retain in a limited-capacity bucket for the next craft phase. At each location choice, the player selects one of three options of the same location type.
+
+Before battle, the player can arrange pet formation and use character-determined special actions or one-time items. Combat then resolves automatically in alternating team phases: all surviving player pets act, followed by all surviving enemies. Position affects targeting and pet interactions. Enemies expose stats and effect lists but not their underlying tile construction. Winning revives fallen pets; losing occurs when all player pets are defeated.
+
+The run grows harder over time, may feature bosses every few areas, and may end around Area 20 before offering endless mode. Secret endings and achievement-based unlocks are possible. The design avoids grind-based meta currency.
+
+This model captures the current direction while keeping unresolved numerical rules, content details and edge cases open for future design.
+
+## Key new ideas to think about (random)
+- Changing the environment but not changing what the player does in the environment is what causes bad replayability
+- Be intentionally weird

@@ -350,6 +350,66 @@ The current gameplay progression is therefore:
 
 No separate scenes are planned for pet formation, battle results, pet discovery, special encounters, individual boss types or other battle variations. These are handled within their parent scenes.
 
+### Rough scene navigation
+
+The following is the initial button and transition layout. Buttons that stay within their current scene, such as event choices and craft actions, are not shown as scene transitions.
+
+```text
+Main Menu
+  ├─ New Game ───────────────> Character Select
+  ├─ Unlocks ────────────────> Unlocks
+  ├─ Settings ───────────────> Settings window / menu overlay
+  └─ Quit ───────────────────> Exit game
+
+Unlocks
+  └─ Back ───────────────────> Main Menu
+
+Character Select
+  ├─ Confirm / Start ────────> Craft
+  └─ Back ───────────────────> Main Menu
+
+Craft
+  ├─ Continue / Choose Route > Route Selection
+  ├─ Abandon Run ────────────> Main Menu (with confirmation)
+  └─ P ──────────────────────> Pause, when enabled
+
+Route Selection
+  ├─ Battle route ───────────> Battle
+  ├─ Event route ────────────> Event
+  └─ Back ───────────────────> Previous scene
+
+Battle
+  ├─ Battle won ─────────────> Loot
+  ├─ All pets defeated ──────> Game Over
+  └─ P ──────────────────────> Pause, when enabled
+
+Loot
+  ├─ Continue ───────────────> Route Selection
+  └─ P ──────────────────────> Pause, when enabled
+
+Event
+  ├─ Complete event ─────────> Well / Bucket
+  └─ P ──────────────────────> Pause, when enabled
+
+Well / Bucket
+  ├─ Confirm resources ──────> Craft
+  └─ P ──────────────────────> Pause, when enabled
+
+Game Over
+  ├─ Restart ────────────────> Character Select
+  └─ Main Menu ──────────────> Main Menu
+
+Victory
+  ├─ Continue Endless ───────> Craft (next area)
+  └─ Main Menu ──────────────> Main Menu
+```
+
+### Pause behaviour
+
+Pause is a reusable interruption state rather than a location in the run loop. Pressing **P** toggles Pause from any scene where pausing is enabled. The active scene is preserved underneath, and selecting Resume or pressing **P** again returns to that same scene without changing game state.
+
+While paused, the pause presentation may display the existing 3D cube scene as its background or visual environment. Pausing can be disabled for screens or moments where interruption is not appropriate, such as transitions, the Main Menu, Game Over and Victory.
+
 ### Difficulty and bosses
 
 - Enemies become stronger as the run progresses. Enemies get roughly 26% stronger per area (1.26^20 = 100-ish)

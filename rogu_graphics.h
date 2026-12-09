@@ -21,6 +21,7 @@ namespace Graphics {
         K,
         Y,
         I,
+        P,
         Escape
     };
 
@@ -153,6 +154,8 @@ namespace Graphics {
     const Input& get_input();
     void cursor_position(int& x, int& y);
     bool mouse_button_pressed(MouseButton button);
+    bool mouse_button_held(MouseButton button);
+    bool mouse_button_released(MouseButton button);
     void screen_size(int& width, int& height);
     void draw_ui_rect(int x, int y, int width, int height, Colour colour);
     void draw_ui_text(int x, int y, const char* text, Colour colour, int scale = 3);

@@ -274,12 +274,8 @@ void processInputAfter(Input &input)
 		input.keyBoard[i].altWasDown = 0;
 	}
 
-	input.lMouseButton.pressed = 0;
-	input.lMouseButton.released = 0;
 	input.lMouseButton.altWasDown = 0;
 
-	input.rMouseButton.pressed = 0;
-	input.rMouseButton.released = 0;
 	input.rMouseButton.altWasDown = 0;
 
 	ZeroMemory(input.typedInput, sizeof(input.typedInput));
@@ -308,7 +304,6 @@ void processEventButton(Button &b, bool newState)
 	}
 	else
 	{
-		b.pressed = false;
 		b.held = false;
 		b.released = true;
 	}
@@ -4717,6 +4712,14 @@ void poll_events()
 {
     MSG msg;
 
+    // Mouse edge events are consumed once per application poll. Keeping
+    // them latched until here prevents a fast press/release from being
+    // erased by the renderer timer before the game reads it.
+    WINDOWDATA.input.lMouseButton.pressed = 0;
+    WINDOWDATA.input.lMouseButton.released = 0;
+    WINDOWDATA.input.rMouseButton.pressed = 0;
+    WINDOWDATA.input.rMouseButton.released = 0;
+
     while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
     {
         if (msg.message == WM_QUIT) {
@@ -5165,6 +5168,7 @@ namespace Graphics {
             case Key::K:      button = ::Button::K; break;
             case Key::Y:      button = ::Button::Y; break;
             case Key::I:      button = ::Button::I; break;
+            case Key::P:      button = ::Button::P; break;
             case Key::Escape: button = ::Button::Escape; break;
         }
 
@@ -5213,6 +5217,22 @@ namespace Graphics {
         return mouse.pressed != 0;
     }
 
+    bool mouse_button_held(MouseButton button)
+    {
+        const ::Button& mouse = button == MouseButton::Left
+            ? WINDOWDATA.input.lMouseButton
+            : WINDOWDATA.input.rMouseButton;
+        return mouse.held != 0;
+    }
+
+    bool mouse_button_released(MouseButton button)
+    {
+        const ::Button& mouse = button == MouseButton::Left
+            ? WINDOWDATA.input.lMouseButton
+            : WINDOWDATA.input.rMouseButton;
+        return mouse.released != 0;
+    }
+
     void screen_size(int& width, int& height)
     {
         width = WIDTH;
@@ -5233,7 +5253,7 @@ namespace Graphics {
 
         // Small built-in 5x7 font for prototype UI labels. This keeps title
         // screen text in the framebuffer and avoids coupling game UI to GDI.
-        static const char* glyphs[27][7] = {
+        static const char* glyphs[42][7] = {
             {"01110", "10001", "10001", "11111", "10001", "10001", "10001"}, // A
             {"11110", "10001", "10001", "11110", "10001", "10001", "11110"}, // B
             {"01111", "10000", "10000", "10000", "10000", "10000", "01111"}, // C
@@ -5260,7 +5280,22 @@ namespace Graphics {
             {"10001", "10001", "01010", "00100", "01010", "10001", "10001"}, // X
             {"10001", "10001", "01010", "00100", "00100", "00100", "00100"}, // Y
             {"11111", "00001", "00010", "00100", "01000", "10000", "11111"}, // Z
-            {"00000", "00000", "00000", "00000", "00000", "00000", "00000"}  // space
+            {"00000", "00000", "00000", "00000", "00000", "00000", "00000"}, // space
+            {"01110", "10001", "10011", "10101", "11001", "10001", "01110"}, // 0
+            {"00100", "01100", "00100", "00100", "00100", "00100", "01110"}, // 1
+            {"01110", "10001", "00001", "00010", "00100", "01000", "11111"}, // 2
+            {"11110", "00001", "00001", "01110", "00001", "00001", "11110"}, // 3
+            {"00010", "00110", "01010", "10010", "11111", "00010", "00010"}, // 4
+            {"11111", "10000", "10000", "11110", "00001", "00001", "11110"}, // 5
+            {"00110", "01000", "10000", "11110", "10001", "10001", "01110"}, // 6
+            {"11111", "00001", "00010", "00100", "01000", "01000", "01000"}, // 7
+            {"01110", "10001", "10001", "01110", "10001", "10001", "01110"}, // 8
+            {"01110", "10001", "10001", "01111", "00001", "00010", "11100"}, // 9
+            {"00000", "00000", "11111", "00000", "11111", "00000", "00000"}, // =
+            {"00000", "00100", "01000", "10000", "01000", "00100", "00000"}, // (
+            {"00000", "00100", "00010", "00001", "00010", "00100", "00000"}, // )
+            {"00000", "00000", "00000", "00000", "00000", "00100", "00100"}, // ,
+            {"00000", "00000", "00000", "01110", "00000", "00000", "00000"}  // -
         };
 
         for (int character_index = 0; text[character_index] != '\0'; ++character_index) {
@@ -5268,8 +5303,25 @@ namespace Graphics {
             if (character >= 'a' && character <= 'z') {
                 character = static_cast<char>(character - 'a' + 'A');
             }
-            const int glyph_index = character == ' ' ? 26 : character - 'A';
-            if (glyph_index < 0 || glyph_index >= 27) {
+            int glyph_index = -1;
+            if (character >= 'A' && character <= 'Z') {
+                glyph_index = character - 'A';
+            } else if (character == ' ') {
+                glyph_index = 26;
+            } else if (character >= '0' && character <= '9') {
+                glyph_index = 27 + character - '0';
+            } else if (character == '=') {
+                glyph_index = 37;
+            } else if (character == '(') {
+                glyph_index = 38;
+            } else if (character == ')') {
+                glyph_index = 39;
+            } else if (character == ',') {
+                glyph_index = 40;
+            } else if (character == '-') {
+                glyph_index = 41;
+            }
+            if (glyph_index < 0 || glyph_index >= 42) {
                 continue;
             }
             for (int row = 0; row < 7; ++row) {

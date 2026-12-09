@@ -334,7 +334,7 @@ The planned scenes are:
 - **Main menu / title:** Start a run, open Unlocks, access settings and quit.
 - **Character select:** Choose the character and other pre-game run options before the first craft phase.
 - **Craft:** Construct, rearrange and recycle tiles; manage resources, trinkets and pets; and build and arrange the complete pet team. Pet formation is part of Craft rather than a separate scene.
-- **Route selection:** Choose between the available locations. The same scene is reused for battle and event route choices. The user is free to go back and forth to craft, being able to prep for an upcoming battle before they choose it.
+- **Route selection:** Choose one of three battles after Craft, or one of three events after Loot. The same reusable route-choice UI is used for both steps, but the choices are always all battles or all events. The user is free to go back and forth to Craft, being able to prepare for an upcoming battle before choosing it.
 - **Battle:** Resolve normal battles, bosses, special encounters and fights against past pets. These are content variations of the same Battle scene.
 - **Loot:** Present the battle result and collect rewards. A separate battle-results scene is not required.
 - **Event:** Resolve events, including pet discovery and other special interactions. Pet discovery does not require a separate scene.
@@ -345,6 +345,8 @@ The planned scenes are:
 - **Unlocks:** Review discovered characters, pets, trinkets and achievements. This is accessible from the main menu.
 
 The current gameplay progression is therefore:
+
+The route-choice steps are specifically **Choose Battle (1 of 3)** and later **Choose Event (1 of 3)**; the player never chooses between a battle and an event at the same time.
 
 **Character Select → Craft → Route Selection → Battle → Loot → Route Selection → Event → Well / Bucket → Craft**
 
@@ -373,9 +375,8 @@ Craft
   ├─ Abandon Run ────────────> Main Menu (with confirmation)
   └─ P ──────────────────────> Pause, when enabled
 
-Route Selection
+Route Selection 1
   ├─ Battle route ───────────> Battle
-  ├─ Event route ────────────> Event
   └─ Back ───────────────────> Previous scene
 
 Battle
@@ -386,6 +387,10 @@ Battle
 Loot
   ├─ Continue ───────────────> Route Selection
   └─ P ──────────────────────> Pause, when enabled
+  
+Route Selection 2
+  ├─ Event route ────────────> Event
+  └─ Back ───────────────────> Previous scene
 
 Event
   ├─ Complete event ─────────> Well / Bucket

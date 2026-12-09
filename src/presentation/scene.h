@@ -15,12 +15,24 @@ namespace Rogu {
 enum class SceneId
 {
     Title,
+    CharacterSelect,
+    Craft,
+    BattleRouteSelection,
+    EventRouteSelection,
+    Battle,
+    Loot,
+    Event,
+    Well,
+    GameOver,
+    Victory,
+    Unlocks,
+    Pause,
     TestCube
 };
 
 enum class SceneKey
 {
-    W, A, S, D, Z, X, U, H, J, K, Y, I, Escape,
+    W, A, S, D, Z, X, U, H, J, K, Y, I, P, Escape,
     Count
 };
 
@@ -30,6 +42,7 @@ struct SceneInput
     int mouse_x = 0;
     int mouse_y = 0;
     bool left_mouse_pressed = false;
+    bool left_mouse_down = false;
     bool left_mouse_released = false;
     std::array<bool, static_cast<std::size_t>(SceneKey::Count)> keys_down{};
 
@@ -91,12 +104,15 @@ public:
 
 private:
     void switch_to(SceneId id, SceneTransitionPolicy policy);
+    bool pause_enabled(SceneId id) const;
 
     SceneContext context;
     std::map<SceneId, Factory> factories;
     std::map<SceneId, std::unique_ptr<Scene>> preserved_scenes;
     std::unique_ptr<Scene> active_scene;
     std::optional<SceneId> active_id;
+    std::optional<SceneId> paused_scene_id;
+    bool pause_key_was_down = false;
 };
 
 } // namespace Rogu

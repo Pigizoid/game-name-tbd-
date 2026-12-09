@@ -16,6 +16,12 @@ private:
     SceneContext context;
     Graphics::RenderList render_list;
     int hovered_control = 0;
+    int pressed_control = 0;
+    bool mouse_is_down = false;
+    int last_debug_hover = -1;
+    bool last_debug_mouse_down = false;
+    int last_debug_mouse_x = 0;
+    int last_debug_mouse_y = 0;
 };
 
 } // namespace Rogu

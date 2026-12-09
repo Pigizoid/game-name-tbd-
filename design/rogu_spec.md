@@ -1,7 +1,7 @@
 # Game Concept Spec Sheet
 
 **Status:** Living early-design specification  
-**Last updated:** 27 November 2026  
+**Last updated:** 9 December 2026
 **Scope:** Core construction, resource management, progression, team formation, characters and combat. Confirmed decisions are separated from tentative ideas and unresolved questions.
 
 ## 1. Core Concept
@@ -304,16 +304,16 @@ These are possible special mechanics rather than a confirmed complete feature li
 
 An area consists of one complete progression loop:
 
-**Craft → Event → Battle → Loot → Well / Bucket → Craft (next area)**
+**Craft → Route Selection → Battle → Loot → Route Selection → Event → Well / Bucket → Craft (next area)**
 
 - **Craft:** Use retained resources to construct, rearrange and recycle tiles.
-- **Event:** Resolve an event or special encounter.
 - **Battle:** Fight an enemy team.
 - **Loot:** Collect resources and other rewards.
+- **Event:** Resolve an event, discover a pet or handle another special interaction.
 - **Well / Bucket:** Choose which collected resources to retain for the next area, within the bucket's capacity.
 - The next area begins with another craft phase.
 
-The event and battle locations may sometimes have special variations. For example, an event may contain a special battle, resulting in two battles during that area.
+The event and battle locations may sometimes have special variations. For example, an event may contain a special battle, resulting in two battles during that area. The intended ordering is that battle rewards are collected before the event is resolved.
 
 ### Choosing locations
 
@@ -325,9 +325,34 @@ The event and battle locations may sometimes have special variations. For exampl
 
 This creates route choice while preserving the intended sequence of location types.
 
+### Scene model and scene goals
+
+A scene represents a meaningful change in the player's available actions or immediate objective. A variation of a scene, a different piece of content, or a UI window displayed over an existing scene does not require a new scene.
+
+The planned scenes are:
+
+- **Main menu / title:** Start a run, open Unlocks, access settings and quit.
+- **Character select:** Choose the character and other pre-game run options before the first craft phase.
+- **Craft:** Construct, rearrange and recycle tiles; manage resources, trinkets and pets; and build and arrange the complete pet team. Pet formation is part of Craft rather than a separate scene.
+- **Route selection:** Choose between the available locations. The same scene is reused for battle and event route choices. The user is free to go back and forth to craft, being able to prep for an upcoming battle before they choose it.
+- **Battle:** Resolve normal battles, bosses, special encounters and fights against past pets. These are content variations of the same Battle scene.
+- **Loot:** Present the battle result and collect rewards. A separate battle-results scene is not required.
+- **Event:** Resolve events, including pet discovery and other special interactions. Pet discovery does not require a separate scene.
+- **Well / Bucket:** Select which resources to retain for the next craft phase.
+- **Pause:** Temporarily interrupt gameplay and provide resume, settings and quit actions. Available any time.
+- **Game over:** Present the end of a failed run and the available next actions.
+- **Victory:** Present completion of the planned 20-area run, including normal or secret endings and the option to continue into Endless Mode if available.
+- **Unlocks:** Review discovered characters, pets, trinkets and achievements. This is accessible from the main menu.
+
+The current gameplay progression is therefore:
+
+**Character Select → Craft → Route Selection → Battle → Loot → Route Selection → Event → Well / Bucket → Craft**
+
+No separate scenes are planned for pet formation, battle results, pet discovery, special encounters, individual boss types or other battle variations. These are handled within their parent scenes.
+
 ### Difficulty and bosses
 
-- Enemies become stronger as the run progresses.
+- Enemies become stronger as the run progresses. Enemies get roughly 26% stronger per area (1.26^20 = 100-ish)
 - A boss may appear approximately every third area (roughly every third regular battle).
 - The exact boss cadence is not final.
 

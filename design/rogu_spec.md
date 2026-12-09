@@ -410,3 +410,4 @@ This model captures the current direction while keeping unresolved numerical rul
 ## Key new ideas to think about (random)
 - Changing the environment but not changing what the player does in the environment is what causes bad replayability
 - Be intentionally weird
+- Some rare fights can be against your past pets

@@ -8,6 +8,7 @@ class VictoryScene final : public SharedSceneHelpers
 {
 public:
     VictoryScene();
+    void render() override;
 };
 
 } // namespace Rogu

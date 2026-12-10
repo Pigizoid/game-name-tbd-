@@ -8,6 +8,7 @@ class WellScene final : public SharedSceneHelpers
 {
 public:
     WellScene();
+    void render() override;
 };
 
 } // namespace Rogu

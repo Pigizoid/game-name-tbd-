@@ -8,6 +8,7 @@ class GameOverScene final : public SharedSceneHelpers
 {
 public:
     GameOverScene();
+    void render() override;
 };
 
 } // namespace Rogu

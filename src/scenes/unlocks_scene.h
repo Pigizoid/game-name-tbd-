@@ -8,6 +8,7 @@ class UnlocksScene final : public SharedSceneHelpers
 {
 public:
     UnlocksScene();
+    void render() override;
 };
 
 } // namespace Rogu

@@ -8,6 +8,7 @@ class CharacterSelectScene final : public SharedSceneHelpers
 {
 public:
     CharacterSelectScene();
+    void render() override;
 };
 
 } // namespace Rogu

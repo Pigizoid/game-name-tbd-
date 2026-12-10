@@ -8,6 +8,7 @@ class BattleScene final : public SharedSceneHelpers
 {
 public:
     BattleScene();
+    void render() override;
 };
 
 } // namespace Rogu

@@ -8,6 +8,7 @@ class EventRouteScene final : public SharedSceneHelpers
 {
 public:
     EventRouteScene();
+    void render() override;
 };
 
 } // namespace Rogu

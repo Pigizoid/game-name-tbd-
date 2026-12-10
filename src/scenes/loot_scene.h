@@ -8,6 +8,7 @@ class LootScene final : public SharedSceneHelpers
 {
 public:
     LootScene();
+    void render() override;
 };
 
 } // namespace Rogu

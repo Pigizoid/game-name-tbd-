@@ -2,35 +2,42 @@
 
 #include "../presentation/scene.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace Rogu {
 
-struct PlaceholderButton
+struct ButtonDefinition
 {
     const char* label;
-    SceneId destination;
+    std::optional<SceneId> destination;
     SceneAction action = SceneAction::None;
 };
 
-class PlaceholderScene final : public Scene
+class SharedSceneHelpers : public Scene
 {
 public:
-    PlaceholderScene(SceneId id, const char* title,
-                     std::vector<PlaceholderButton> buttons);
+    SharedSceneHelpers(const char* scene_title,
+                       std::vector<ButtonDefinition> scene_buttons);
 
     void enter(const SceneContext& context) override;
     void leave() override;
     SceneOutput update(const SceneInput& input) override;
     void render() override;
 
+protected:
+    virtual void on_button_activated(int index);
+
+    const char* scene_title() const { return title; }
+    SceneContext& scene_context() { return context; }
+
 private:
     bool inside(int x, int y, int button_index) const;
 
-    SceneId id;
     const char* title;
-    std::vector<PlaceholderButton> buttons;
+    std::vector<ButtonDefinition> buttons;
+    SceneContext context;
     int hovered_button = -1;
     int pressed_button = -1;
     bool mouse_is_down = false;

@@ -1,4 +1,4 @@
-#include "placeholder_scene.h"
+#include "shared_scene_helpers.h"
 
 #include <cstdio>
 #include <iostream>
@@ -16,14 +16,15 @@ constexpr int button_gap = 80;
 
 } // namespace
 
-PlaceholderScene::PlaceholderScene(SceneId scene_id, const char* scene_title,
-                                   std::vector<PlaceholderButton> scene_buttons)
-    : id(scene_id), title(scene_title), buttons(std::move(scene_buttons))
+SharedSceneHelpers::SharedSceneHelpers(
+    const char* scene_title, std::vector<ButtonDefinition> scene_buttons)
+    : title(scene_title), buttons(std::move(scene_buttons))
 {
 }
 
-void PlaceholderScene::enter(const SceneContext&)
+void SharedSceneHelpers::enter(const SceneContext& scene_context)
 {
+    context = scene_context;
     hovered_button = -1;
     pressed_button = -1;
     mouse_is_down = false;
@@ -31,6 +32,7 @@ void PlaceholderScene::enter(const SceneContext&)
     last_debug_mouse_down = false;
     last_debug_mouse_x = 0;
     last_debug_mouse_y = 0;
+
     std::cout << "[scene] ENTER " << title << " buttons=" << buttons.size() << '\n';
     for (std::size_t i = 0; i < buttons.size(); ++i) {
         std::cout << "[button] " << title << " index=" << i
@@ -39,18 +41,18 @@ void PlaceholderScene::enter(const SceneContext&)
     std::cout.flush();
 }
 
-void PlaceholderScene::leave()
+void SharedSceneHelpers::leave()
 {
 }
 
-bool PlaceholderScene::inside(int x, int y, int button_index) const
+bool SharedSceneHelpers::inside(int x, int y, int button_index) const
 {
     const int button_y = first_button_y - button_index * button_gap;
     return x >= button_x && x < button_x + button_width &&
            y >= button_y && y < button_y + button_height;
 }
 
-SceneOutput PlaceholderScene::update(const SceneInput& input)
+SceneOutput SharedSceneHelpers::update(const SceneInput& input)
 {
     mouse_is_down = input.left_mouse_down;
     hovered_button = -1;
@@ -81,7 +83,6 @@ SceneOutput PlaceholderScene::update(const SceneInput& input)
     if (input.left_mouse_pressed && hovered_button >= 0) {
         pressed_button = hovered_button;
     }
-
     if (!input.left_mouse_released || pressed_button < 0) {
         return {};
     }
@@ -97,24 +98,29 @@ SceneOutput PlaceholderScene::update(const SceneInput& input)
         return {};
     }
 
-    const PlaceholderButton& button = buttons[released_button];
+    const ButtonDefinition& button = buttons[released_button];
     std::cout << "[button] ACTIVATE scene=" << title
               << " index=" << released_button
               << " label=\"" << button.label << "\"\n";
     std::cout.flush();
+    on_button_activated(released_button);
+
     if (button.action == SceneAction::QuitRequested) {
         return {SceneAction::QuitRequested, std::nullopt,
                 SceneTransitionPolicy::Recreate};
     }
-    if (button.action != SceneAction::None) {
+    if (button.destination.has_value()) {
         return {button.action, button.destination,
                 SceneTransitionPolicy::Recreate};
     }
-    return {SceneAction::None, button.destination,
-            SceneTransitionPolicy::Recreate};
+    return {};
 }
 
-void PlaceholderScene::render()
+void SharedSceneHelpers::on_button_activated(int)
+{
+}
+
+void SharedSceneHelpers::render()
 {
     int screen_width = 0;
     int screen_height = 0;
@@ -126,13 +132,14 @@ void PlaceholderScene::render()
 
     for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
         const int button_y = first_button_y - i * button_gap;
-        Graphics::draw_ui_rect(
-            button_x, button_y, button_width, button_height,
-            pressed_button == i && mouse_is_down
-                ? Graphics::Colour{35, 75, 125, 1.0}
-                : hovered_button == i
-                    ? Graphics::Colour{90, 170, 235, 1.0}
-                    : Graphics::Colour{55, 105, 165, 1.0});
+        Graphics::Colour colour = {55, 105, 165, 1.0};
+        if (pressed_button == i && mouse_is_down) {
+            colour = {35, 75, 125, 1.0};
+        } else if (hovered_button == i) {
+            colour = {90, 170, 235, 1.0};
+        }
+        Graphics::draw_ui_rect(button_x, button_y, button_width,
+                               button_height, colour);
         Graphics::draw_ui_text(button_x + 24, button_y + 22,
                                buttons[i].label,
                                {255, 255, 255, 1.0}, 3);
@@ -142,7 +149,6 @@ void PlaceholderScene::render()
                            {0, 0, 0, 0.88});
     Graphics::draw_ui_text(40, 35, "Temporary navigation prototype",
                            {160, 175, 200, 1.0}, 2);
-
     char debug_text[160] = {};
     std::snprintf(debug_text, sizeof(debug_text),
                   "DEBUG mouse=(%d,%d) hover=%d active=%d down=%d",

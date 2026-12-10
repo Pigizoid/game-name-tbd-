@@ -11,6 +11,7 @@ public:
     PauseScene();
     void enter(const SceneContext& context) override;
     void leave() override;
+    SceneOutput update(const SceneInput& input) override;
     void render() override;
 
 private:

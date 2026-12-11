@@ -22,7 +22,8 @@
 #include <utility>
 #include <vector>
 
-//g++ -std=c++17 -O3 game.cpp rogu_graphics.cpp src/content/content_registry.cpp src/content/scene.cpp src/game/activation.cpp src/game/game_state.cpp src/presentation/scene.cpp src/scenes/test_cube_scene.cpp src/scenes/shared_scene_helpers.cpp src/scenes/main_menu_scene.cpp src/scenes/character_select_scene.cpp src/scenes/craft_scene.cpp src/scenes/battle_route_scene.cpp src/scenes/battle_scene.cpp src/scenes/loot_scene.cpp src/scenes/event_route_scene.cpp src/scenes/event_scene.cpp src/scenes/well_scene.cpp src/scenes/game_over_scene.cpp src/scenes/victory_scene.cpp src/scenes/unlocks_scene.cpp src/scenes/pause_scene.cpp -o game.exe -lgdi32 -lole32 -luuid -lwindowscodecs -luser32
+// Build the game without a separate console window. Omit -mwindows for console debugging.
+// g++ -mwindows -std=c++17 -O3 game.cpp rogu_graphics.cpp src/content/content_registry.cpp src/content/scene.cpp src/game/activation.cpp src/game/game_state.cpp src/presentation/scene.cpp src/scenes/test_cube_scene.cpp src/scenes/shared_scene_helpers.cpp src/scenes/main_menu_scene.cpp src/scenes/character_select_scene.cpp src/scenes/craft_scene.cpp src/scenes/battle_route_scene.cpp src/scenes/battle_scene.cpp src/scenes/loot_scene.cpp src/scenes/event_route_scene.cpp src/scenes/event_scene.cpp src/scenes/well_scene.cpp src/scenes/game_over_scene.cpp src/scenes/victory_scene.cpp src/scenes/unlocks_scene.cpp src/scenes/pause_scene.cpp -o game.exe -lgdi32 -lole32 -luuid -lwindowscodecs -luser32
 
 namespace {
 
@@ -125,6 +126,9 @@ int main()
     auto previous_frame = std::chrono::steady_clock::now();
     while (!Graphics::should_close()) {
         Graphics::poll_events();
+        if (Graphics::should_close()) {
+            break;
+        }
         const auto frame = std::chrono::steady_clock::now();
         const double delta_time = std::chrono::duration<double>(frame - previous_frame).count();
         previous_frame = frame;

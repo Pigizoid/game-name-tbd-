@@ -9,12 +9,14 @@
 #include <cstdlib>
 #include <string>
 
-//NOTE: Compile with g++ -O3 -DNDEBUG -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
-//PRF: Compile with g++ -O3 -DNDEBUG -DENABLE_RASTER_PROFILING=1 -std=c++17 rogu.cpp rogu_graphics.cpp -o rogu_profile.exe -lgdi32 -luser32 -lole32 -lwindowscodecs
-//BENCH: Run rogu.exe --benchmark [frames] for a fixed-scene median/p95 render benchmark.
-//      Run rogu.exe --benchmark-dynamic [frames] to animate the existing 10% test set.
-//      Run rogu.exe --benchmark-terrain [frames] for the terrain benchmark.
-//      Run rogu.exe --terrain for an interactive terrain scene.
+// Build from the repository root with MinGW g++.
+// g++ -O3 -DNDEBUG -std=c++17 tests/rogu_tests.cpp rogu_graphics.cpp -o rogu_tests.exe -lgdi32 -luser32 -lole32 -luuid -lwindowscodecs
+// g++ -O3 -DNDEBUG -DENABLE_RASTER_PROFILING=1 -std=c++17 tests/rogu_tests.cpp rogu_graphics.cpp -o rogu_tests_profile.exe -lgdi32 -luser32 -lole32 -luuid -lwindowscodecs
+// Run .\rogu_tests.exe --seam-benchmark to check for cracks in a tessellated quad.
+// Run .\rogu_tests.exe --benchmark [frames] for a fixed-scene median/p95 render benchmark.
+// Run .\rogu_tests.exe --benchmark-dynamic [frames] to animate the existing 10% test set.
+// Run .\rogu_tests.exe --benchmark-terrain [frames] for the terrain benchmark.
+// Run .\rogu_tests.exe --terrain for an interactive terrain scene.
 // -------------------------
 // GAME STATE
 // -------------------------
@@ -186,12 +188,8 @@ void build_terrain_benchmark_scene()
               << " triangles=" << terrain_benchmark_mesh.triangles.size() << "\n";
 }
 
-void build_benchmark_scene()
+void initialize_cube_palette()
 {
-    if (terrain_benchmark_mode) {
-        build_terrain_benchmark_scene();
-        return;
-    }
     const std::array<Graphics::Colour, 8> colours = {{
         {255, 64, 64}, {64, 255, 64}, {64, 128, 255}, {255, 220, 64},
         {220, 64, 255}, {64, 240, 220}, {255, 128, 64}, {190, 190, 190}
@@ -200,10 +198,20 @@ void build_benchmark_scene()
     for (size_t i = 0; i < benchmark_cube_meshes.size(); ++i) {
         benchmark_cube_meshes[i] = cube_mesh;
         benchmark_cube_meshes[i].colour = colours[i];
+        benchmark_cube_meshes[i].material.base_colour = colours[i];
     }
     benchmark_white_cube_mesh = cube_mesh;
     benchmark_white_cube_mesh.colour = {255, 255, 255, 1.0};
     benchmark_white_cube_mesh.material.base_colour = benchmark_white_cube_mesh.colour;
+}
+
+void build_benchmark_scene()
+{
+    if (terrain_benchmark_mode) {
+        build_terrain_benchmark_scene();
+        return;
+    }
+    initialize_cube_palette();
 
     // A single foreground cube keeps UV inspection separate from the large
     // flat-colour benchmark scene.
@@ -330,8 +338,27 @@ void build_benchmark_scene()
 void build_game_scene()
 {
     benchmark_render_list.clear();
+    initialize_cube_palette();
     Graphics::reset_camera();
 
+    // Draw a 50 x 50 x 20 grid alongside the foreground test cube.
+    for (int i = 0; i < 50; ++i) {
+        for (int j = 0; j < 50; ++j) {
+            for (int k = 0; k < 20; ++k) {
+                Graphics::Transform transform;
+                transform.position = {
+                    (i - 25) * 2.5,
+                    (j - 25) * 2.5,
+                    8.0 + k * 4.0
+                };
+                const auto colour_index = (i + j + k) % benchmark_cube_meshes.size();
+                benchmark_instance_ids.push_back(
+                    benchmark_render_list.submit(benchmark_cube_meshes[colour_index], transform));
+                benchmark_base_transforms.push_back(transform);
+                benchmark_mesh_indices.push_back(colour_index);
+            }
+        }
+    }
     game_test_cube_mesh = cube_mesh;
     game_test_cube_mesh.colour = {80, 180, 255, 1.0};
     game_test_cube_mesh.material.base_colour = game_test_cube_mesh.colour;

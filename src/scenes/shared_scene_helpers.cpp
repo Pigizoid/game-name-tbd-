@@ -9,7 +9,7 @@ SharedSceneHelpers::SharedSceneHelpers(const char* scene_title)
 {
 }
 
-void SharedSceneHelpers::add_button(const char* label, ButtonBounds bounds,
+void SharedSceneHelpers::add_button(const char* label, UiRect bounds,
                                     std::optional<SceneId> destination,
                                     SceneAction action, ButtonClick on_click)
 {
@@ -39,7 +39,7 @@ SceneOutput SharedSceneHelpers::update(const SceneInput& input)
     mouse_down = input.left_mouse_down;
     hovered_button_index = -1;
     for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
-        const ButtonBounds& bounds = buttons[i].bounds;
+        const UiRect& bounds = buttons[i].bounds;
         if (input.mouse_x >= bounds.x && input.mouse_x < bounds.x + bounds.width &&
             input.mouse_y >= bounds.y && input.mouse_y < bounds.y + bounds.height) {
             hovered_button_index = i;
@@ -84,7 +84,7 @@ void SharedSceneHelpers::draw_buttons() const
 {
     for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
         const ButtonDefinition& button = buttons[i];
-        const ButtonBounds& bounds = button.bounds;
+        const UiRect& bounds = button.bounds;
         Graphics::Colour colour{55, 105, 165, 1.0};
         if (pressed_button_index == i && mouse_down) {
             colour = {35, 75, 125, 1.0};

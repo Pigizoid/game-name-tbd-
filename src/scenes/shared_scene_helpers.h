@@ -7,6 +7,15 @@
 
 namespace Rogu {
 
+// UI pixels measured from the bottom-left of the viewport.
+struct UiRect
+{
+    int x;
+    int y;
+    int width;
+    int height;
+};
+
 class SharedSceneHelpers : public Scene
 {
 public:
@@ -17,18 +26,9 @@ public:
     SceneOutput update(const SceneInput& input) override;
 
 protected:
-    struct ButtonBounds
-    {
-        int x;
-        int y;
-        int width;
-        int height;
-    };
-
     using ButtonClick = void (*)(const SceneContext&);
 
-    // Bounds are in UI pixels, with x and y measured from the bottom-left.
-    void add_button(const char* label, ButtonBounds bounds,
+    void add_button(const char* label, UiRect bounds,
                     std::optional<SceneId> destination = std::nullopt,
                     SceneAction action = SceneAction::None,
                     ButtonClick on_click = nullptr);
@@ -40,7 +40,7 @@ private:
     struct ButtonDefinition
     {
         const char* label;
-        ButtonBounds bounds;
+        UiRect bounds;
         std::optional<SceneId> destination;
         SceneAction action;
         ButtonClick on_click;

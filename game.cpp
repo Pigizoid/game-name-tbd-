@@ -18,6 +18,7 @@
 #include "src/scenes/unlocks_scene.h"
 
 #include <array>
+#include <chrono>
 #include <utility>
 #include <vector>
 
@@ -25,10 +26,10 @@
 
 namespace {
 
-Rogu::SceneInput read_scene_input()
+Rogu::SceneInput read_scene_input(double delta_time)
 {
     Rogu::SceneInput result;
-    result.delta_time = Graphics::delta_time();
+    result.delta_time = delta_time;
     Graphics::cursor_position(result.mouse_x, result.mouse_y);
 
     int width = 0;
@@ -121,9 +122,13 @@ int main()
     });
     scenes.start(Rogu::SceneId::Title, context);
 
+    auto previous_frame = std::chrono::steady_clock::now();
     while (!Graphics::should_close()) {
         Graphics::poll_events();
-        const Rogu::SceneInput input = read_scene_input();
+        const auto frame = std::chrono::steady_clock::now();
+        const double delta_time = std::chrono::duration<double>(frame - previous_frame).count();
+        previous_frame = frame;
+        const Rogu::SceneInput input = read_scene_input(delta_time);
         const Rogu::SceneOutput output = scenes.update(input);
         if (output.action == Rogu::SceneAction::QuitRequested) {
             break;

@@ -894,234 +894,96 @@ struct WindowBuffer{
     //transparency_buffer[idx].calc_linear_streaming(red,green,blue,transparency,z);
 
     void drawTriangle(
-        double &dm1, double &dm2, double &dm3, 
-        int &starting_y, int &starting_x, 
-        int &intermediate_y, int &intermediate_x,
-        int &ending_y, int &ending_x,
-        bool &cross,
+        double&, double&, double&,
+        int&, int&, int&, int&, int&, int&, bool&,
         int row_lo, int row_hi,
-        Vec3 A, uint32_t col1, double transparencyA,
-        Vec3 B, uint32_t col2, double transparencyB,
-        Vec3 C, uint32_t col3, double transparencyC)
+        Vec3 A, uint32_t col1, double,
+        Vec3 B, uint32_t col2, double,
+        Vec3 C, uint32_t col3, double)
     {
-        // Use edge functions for opaque triangle coverage. The old scanline
-        // path independently rounded the two triangles sharing a quad edge,
-        // which could leave a diagonal hole. Including the shared boundary
-        // here is intentional; depth testing resolves the resulting overlap.
-        const double signed_area =
-            (B.x - A.x) * (C.y - A.y) -
-            (B.y - A.y) * (C.x - A.x);
-        if (signed_area == 0.0) {
+        double area = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x);
+        if (area == 0.0) {
             return;
         }
+        if (area < 0.0) {
+            std::swap(B, C);
+            std::swap(col2, col3);
+            area = -area;
+        }
 
-        const int min_x = std::max(
-            0, static_cast<int>(std::floor(std::min({A.x, B.x, C.x}))));
-        const int max_x = std::min(
-            WIDTH - 1, static_cast<int>(std::ceil(std::max({A.x, B.x, C.x}))));
-        const int min_y = std::max(
-            row_lo, static_cast<int>(std::floor(std::min({A.y, B.y, C.y}))));
-        const int max_y = std::min(
-            row_hi - 1, static_cast<int>(std::ceil(std::max({A.y, B.y, C.y}))));
+        const int min_x = std::max(0, static_cast<int>(std::ceil(std::min({A.x, B.x, C.x}) - 0.5)));
+        const int max_x = std::min(w - 1, static_cast<int>(std::floor(std::max({A.x, B.x, C.x}) - 0.5)));
+        const int min_y = std::max({0, row_lo, static_cast<int>(std::ceil(std::min({A.y, B.y, C.y}) - 0.5))});
+        const int max_y = std::min({h - 1, row_hi - 1, static_cast<int>(std::floor(std::max({A.y, B.y, C.y}) - 0.5))});
         if (min_x > max_x || min_y > max_y) {
             return;
         }
 
-        const int edge_r1 = (col1 >> 16) & 0xff;
-        const int edge_g1 = (col1 >> 8) & 0xff;
-        const int edge_b1 = col1 & 0xff;
-        const int edge_r2 = (col2 >> 16) & 0xff;
-        const int edge_g2 = (col2 >> 8) & 0xff;
-        const int edge_b2 = col2 & 0xff;
-        const int edge_r3 = (col3 >> 16) & 0xff;
-        const int edge_g3 = (col3 >> 8) & 0xff;
-        const int edge_b3 = col3 & 0xff;
-        const bool edge_flat_colour = col1 == col2 && col1 == col3;
-        const double inv_area = 1.0 / signed_area;
-        const double edge_ab = std::hypot(B.x - A.x, B.y - A.y);
-        const double edge_bc = std::hypot(C.x - B.x, C.y - B.y);
-        const double edge_ca = std::hypot(A.x - C.x, A.y - C.y);
-        // Conservative half-pixel coverage bias. Edge-function values are
-        // edge length times distance, so this expands each edge by at most
-        // half a pixel and prevents cracks between shared edges.
-        const double epsilon = 0.5 * std::max({edge_ab, edge_bc, edge_ca});
+        struct Edge {
+            double x_scale;
+            double y_scale;
+            double offset;
+            bool inclusive;
 
-        auto edge = [](const Vec3& p, const Vec3& q, double x, double y) {
-            return (q.x - p.x) * (y - p.y) -
-                   (q.y - p.y) * (x - p.x);
+            double evaluate(double x, double y) const
+            {
+                return x_scale * x + y_scale * y + offset;
+            }
+
+            bool covers(double value) const
+            {
+                return value > 0.0 || (value == 0.0 && inclusive);
+            }
         };
 
+        // A counterclockwise triangle owns its top and left edge samples.
+        // Reversing a shared edge negates its equation and reverses ownership.
+        const auto make_edge = [](const Vec3& p, const Vec3& q) {
+            const double dx = q.x - p.x;
+            const double dy = q.y - p.y;
+            return Edge{-dy, dx, p.x * q.y - p.y * q.x,
+                        dy < 0.0 || (dy == 0.0 && dx < 0.0)};
+        };
+        const Edge bc = make_edge(B, C);
+        const Edge ca = make_edge(C, A);
+        const Edge ab = make_edge(A, B);
+        const double inverse_area = 1.0 / area;
+        const bool flat_colour = col1 == col2 && col1 == col3;
+        const int r1 = (col1 >> 16) & 0xff, r2 = (col2 >> 16) & 0xff, r3 = (col3 >> 16) & 0xff;
+        const int g1 = (col1 >> 8) & 0xff, g2 = (col2 >> 8) & 0xff, g3 = (col3 >> 8) & 0xff;
+        const int b1 = col1 & 0xff, b2 = col2 & 0xff, b3 = col3 & 0xff;
+
         for (int y = min_y; y <= max_y; ++y) {
-            const int screen_y = h2 - y;
-            if (screen_y < 0 || screen_y >= HEIGHT) {
-                continue;
-            }
+            const int row = (h2 - y) * w;
+            const double sample_y = y + 0.5;
             for (int x = min_x; x <= max_x; ++x) {
-                // Screen vertices are stored at integer pixel coordinates in
-                // this renderer, so sample at that same coordinate convention.
-                const double sample_x = x;
-                const double sample_y = y;
-                const double e0 = edge(B, C, sample_x, sample_y);
-                const double e1 = edge(C, A, sample_x, sample_y);
-                const double e2 = edge(A, B, sample_x, sample_y);
-                const bool inside = signed_area > 0.0
-                    ? e0 >= -epsilon && e1 >= -epsilon && e2 >= -epsilon
-                    : e0 <= epsilon && e1 <= epsilon && e2 <= epsilon;
-                if (!inside) {
+                const double sample_x = x + 0.5;
+                const double e0 = bc.evaluate(sample_x, sample_y);
+                const double e1 = ca.evaluate(sample_x, sample_y);
+                const double e2 = ab.evaluate(sample_x, sample_y);
+                if (!bc.covers(e0) || !ca.covers(e1) || !ab.covers(e2)) {
                     continue;
                 }
 
-                const double bary_a = e0 * inv_area;
-                const double bary_b = e1 * inv_area;
-                const double bary_c = e2 * inv_area;
-                const double z = bary_a * A.z + bary_b * B.z + bary_c * C.z;
-                const int index = screen_y * w + x;
+                const double bary_b = e1 * inverse_area;
+                const double bary_c = e2 * inverse_area;
+                const double z = A.z + bary_b * (B.z - A.z) + bary_c * (C.z - A.z);
+                const int index = row + x;
                 if (!depthPass(index, z)) {
                     continue;
                 }
                 z_buffer[index] = z;
-                if (edge_flat_colour) {
+                if (flat_colour) {
                     colour_buffer[index] = col1;
                 } else {
-                    const int red = static_cast<int>(
-                        bary_a * edge_r1 + bary_b * edge_r2 + bary_c * edge_r3);
-                    const int green = static_cast<int>(
-                        bary_a * edge_g1 + bary_b * edge_g2 + bary_c * edge_g3);
-                    const int blue = static_cast<int>(
-                        bary_a * edge_b1 + bary_b * edge_b2 + bary_c * edge_b3);
-                    colour_buffer[index] =
-                        static_cast<uint32_t>(blue) |
-                        (static_cast<uint32_t>(green) << 8) |
-                        (static_cast<uint32_t>(red) << 16);
+                    const double bary_a = e0 * inverse_area;
+                    const int red = static_cast<int>(bary_a * r1 + bary_b * r2 + bary_c * r3);
+                    const int green = static_cast<int>(bary_a * g1 + bary_b * g2 + bary_c * g3);
+                    const int blue = static_cast<int>(bary_a * b1 + bary_b * b2 + bary_c * b3);
+                    colour_buffer[index] = static_cast<uint32_t>(red << 16 | green << 8 | blue);
                 }
             }
         }
-        return;
-
-        double bycy = (B.y-C.y);
-        double aycy = (A.y-C.y);
-        double axcx = (A.x-C.x);
-        double bxcx = (B.x-C.x);
-        double cyay = -aycy;
-        double cxbx = -bxcx;
-        
-        
-        double det = (axcx*bycy-bxcx*aycy);
-        if (det == 0.0) {
-            return;
-        }
-        
-        int r1 = (col1 >> 16) & 0xff; // red
-        int g1 = (col1 >> 8) & 0xff; // green
-        int b1 = col1  & 0xff; // blue
-        
-        int r2 = (col2 >> 16) & 0xff;
-        int g2 = (col2 >> 8) & 0xff;
-        int b2 = col2  & 0xff;
-        
-        int r3 = (col3 >> 16) & 0xff;
-        int g3 = (col3 >> 8) & 0xff;
-        int b3 = col3  & 0xff;
-        const bool flat_colour = col1 == col2 && col1 == col3;
-        
-        double part1 = bycy/det;
-        double part1B = bycy;
-        int part2 = cxbx;
-        
-        double part3 = cyay/det;
-        double part3B = cyay;
-        int part4 = axcx;
-        
-        double red_xchange = flat_colour ? 0.0 : part1*(r1 - r3) + part3*(r2 - r3);
-        double blue_xchange = flat_colour ? 0.0 : part1*(b1 - b3) + part3*(b2 - b3);
-        double green_xchange = flat_colour ? 0.0 : part1*(g1 - g3) + part3*(g2 - g3);
-        double z_xchange = part1*(A.z - C.z) + part3*(B.z - C.z);
-
-#if ENABLE_RASTER_PROFILING
-        if (RASTER_COUNTERS.active && ACTIVE_RASTER_COUNTERS != nullptr) {
-            const double area = std::abs(
-                (B.x - A.x) * (C.y - A.y) -
-                (B.y - A.y) * (C.x - A.x)) * 0.5;
-            const int area_bucket = area < 4.0 ? 0
-                : area < 16.0 ? 1
-                : area < 64.0 ? 2
-                : area < 256.0 ? 3 : 4;
-            ++ACTIVE_RASTER_COUNTERS->triangle_area_buckets[area_bucket];
-        }
-#endif
-
-        for_each_scanline(dm1, dm2, dm3,
-            starting_y, starting_x,
-            intermediate_y, intermediate_x,
-            ending_y, ending_x,
-            cross,
-            row_lo, row_hi,
-            [&](int y, int xStart, int xEnd)
-        {
-            int screenY = h2 - y;
-            if ((screenY<0)||(screenY>=HEIGHT)){
-                return;
-            }
-            xStart = std::max(0, xStart);
-            xEnd = std::min(WIDTH, xEnd);
-            if (xStart >= xEnd) {
-                return;
-            }
-            int ypos = screenY * w;
-
-#if ENABLE_RASTER_PROFILING
-            if (RASTER_COUNTERS.active && ACTIVE_RASTER_COUNTERS != nullptr) {
-                const int clipped_start = std::max(0, xStart);
-                const int clipped_end = std::min(WIDTH, xEnd);
-                if (clipped_end > clipped_start) {
-                    ACTIVE_RASTER_COUNTERS->span_pixels += clipped_end - clipped_start;
-                }
-            }
-#endif
-            
-            
-            int part2B = part2*(y-C.y);
-            int part4B = part4*(y-C.y);
-            int xpartB = (xStart-C.x);
-            
-            double part1dir = (part1B*xpartB+part2B)/det;
-            double part3dir = (part3B*xpartB+part4B)/det;
-            double u3partdir = (1-part1dir-part3dir);
-            
-            double redstart = flat_colour ? 0.0 : part1dir*r1 + part3dir*r2 + u3partdir*r3;
-            double bluestart = flat_colour ? 0.0 : part1dir*b1 + part3dir*b2 + u3partdir*b3;
-            double greenstart = flat_colour ? 0.0 : part1dir*g1 + part3dir*g2 + u3partdir*g3;
-            double zstart = part1dir*A.z + part3dir*B.z + u3partdir*C.z;
-            double z = zstart;
-            int idx;
-            for (int x = xStart; x < xEnd; x++) //left edge inclusive, right edge exclusive
-            {
-                
-                z = zstart;
-                idx = ypos + x;
-                if (depthPass(idx, z))
-                {
-                    z_buffer[idx] = z;
-                    if (flat_colour) {
-                        colour_buffer[idx] = col1;
-                    } else {
-                        const int red = static_cast<int>(redstart);
-                        const int blue = static_cast<int>(bluestart);
-                        const int green = static_cast<int>(greenstart);
-                        colour_buffer[idx] =
-                            (uint32_t(blue)) |
-                            (uint32_t(green) << 8) |
-                            (uint32_t(red) << 16);
-                    }
-                }
-                if (!flat_colour) {
-                    redstart+=red_xchange;
-                    bluestart+=blue_xchange;
-                    greenstart+=green_xchange;
-                }
-                zstart+=z_xchange;
-            }
-        });
     }
 
     void drawTriangle_textured(
@@ -2410,7 +2272,8 @@ struct Triangle3D{
     
     Vec3 projectToScreen(
         Vec3 p,
-        double f)
+        double f,
+        bool preserve_subpixels)
     {
         double invZ = 1.0 / p.z;
         if (CAMERA3D.lens==1){
@@ -2418,8 +2281,12 @@ struct Triangle3D{
             p.y *= f * invZ;
         }
 
-        p.x = (int)((p.x + 1.0) * half_W);
-        p.y = (int)((p.y + 1.0) * half_H);
+        p.x = (p.x + 1.0) * half_W;
+        p.y = (p.y + 1.0) * half_H;
+        if (!preserve_subpixels) {
+            p.x = static_cast<int>(p.x);
+            p.y = static_cast<int>(p.y);
+        }
 
         p.z = invZ;
         
@@ -2568,8 +2435,9 @@ struct Triangle3D{
         
         visible = true;
         
+        const bool use_edge_rasterizer = filled && !textured && get_transparency();
         for (ClipVertex& v : poly){
-            v.pos = projectToScreen(v.pos, CAMERA3D.f);
+            v.pos = projectToScreen(v.pos, CAMERA3D.f, use_edge_rasterizer);
         }
 
         // These bounds must describe the clipped/projected polygon, not the

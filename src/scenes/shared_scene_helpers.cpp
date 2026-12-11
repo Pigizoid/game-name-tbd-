@@ -1,14 +1,19 @@
 #include "shared_scene_helpers.h"
 
 #include <iostream>
-#include <utility>
 
 namespace Rogu {
 
-SharedSceneHelpers::SharedSceneHelpers(
-    const char* scene_title, std::vector<ButtonDefinition> scene_buttons)
-    : title(scene_title), buttons(std::move(scene_buttons))
+SharedSceneHelpers::SharedSceneHelpers(const char* scene_title)
+    : title(scene_title)
 {
+}
+
+void SharedSceneHelpers::add_button(const char* label, ButtonBounds bounds,
+                                    std::optional<SceneId> destination,
+                                    SceneAction action, ButtonClick on_click)
+{
+    buttons.push_back({label, bounds, destination, action, on_click});
 }
 
 void SharedSceneHelpers::enter(const SceneContext& scene_context)
@@ -29,19 +34,14 @@ void SharedSceneHelpers::leave()
 {
 }
 
-bool SharedSceneHelpers::inside(int x, int y, int button_index) const
-{
-    const ButtonDefinition& button = buttons[button_index];
-    return x >= button.x && x < button.x + button.width &&
-           y >= button.y && y < button.y + button.height;
-}
-
 SceneOutput SharedSceneHelpers::update(const SceneInput& input)
 {
     mouse_down = input.left_mouse_down;
     hovered_button_index = -1;
     for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
-        if (inside(input.mouse_x, input.mouse_y, i)) {
+        const ButtonBounds& bounds = buttons[i].bounds;
+        if (input.mouse_x >= bounds.x && input.mouse_x < bounds.x + bounds.width &&
+            input.mouse_y >= bounds.y && input.mouse_y < bounds.y + bounds.height) {
             hovered_button_index = i;
             break;
         }
@@ -62,7 +62,9 @@ SceneOutput SharedSceneHelpers::update(const SceneInput& input)
     }
 
     const ButtonDefinition& button = buttons[released_button];
-    on_button_activated(released_button);
+    if (button.on_click != nullptr) {
+        button.on_click(context);
+    }
     if (button.action == SceneAction::QuitRequested) {
         return {SceneAction::QuitRequested, std::nullopt,
                 SceneTransitionPolicy::Recreate};
@@ -78,8 +80,21 @@ SceneOutput SharedSceneHelpers::update(const SceneInput& input)
     return {};
 }
 
-void SharedSceneHelpers::on_button_activated(int)
+void SharedSceneHelpers::draw_buttons() const
 {
+    for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
+        const ButtonDefinition& button = buttons[i];
+        const ButtonBounds& bounds = button.bounds;
+        Graphics::Colour colour{55, 105, 165, 1.0};
+        if (pressed_button_index == i && mouse_down) {
+            colour = {35, 75, 125, 1.0};
+        } else if (hovered_button_index == i) {
+            colour = {90, 170, 235, 1.0};
+        }
+        Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, colour);
+        Graphics::draw_ui_text(bounds.x + 20, bounds.y + bounds.height / 2 - 8,
+                               button.label, {255, 255, 255, 1.0}, 3);
+    }
 }
 
 } // namespace Rogu

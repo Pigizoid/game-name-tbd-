@@ -1,15 +1,14 @@
 #include "game_over_scene.h"
-#include "scene_ui.h"
 
 namespace Rogu {
 
 GameOverScene::GameOverScene()
-    : SharedSceneHelpers("GAME OVER", {
-          {"RESTART", SceneId::CharacterSelect, SceneAction::None, 260, 520, 280, 60},
-          {"MAIN MENU", SceneId::Title, SceneAction::None, 260, 440, 280, 60}})
+    : SharedSceneHelpers("GAME OVER")
 {
+    // Button bounds are {x, y, width, height}.
+    add_button("RESTART", {260, 520, 280, 60}, SceneId::CharacterSelect);
+    add_button("MAIN MENU", {260, 440, 280, 60}, SceneId::Title);
 }
-
 
 void GameOverScene::render()
 {
@@ -17,9 +16,7 @@ void GameOverScene::render()
     Graphics::screen_size(width, height);
     Graphics::draw_ui_rect(0, 0, width, height, {58,24,31, 1.0});
     Graphics::draw_ui_text(40, height - 75, "GAME OVER", {240, 245, 255, 1.0}, 5);
-    for (int i = 0; i < static_cast<int>(scene_buttons().size()); ++i) {
-        draw_scene_button(scene_buttons()[i], i, hovered_button(), pressed_button(), mouse_is_down());
-    }
+    draw_buttons();
 }
 
 } // namespace Rogu

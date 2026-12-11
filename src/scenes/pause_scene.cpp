@@ -1,27 +1,13 @@
 #include "pause_scene.h"
-#include "scene_ui.h"
-
-#include <iostream>
 
 namespace Rogu {
 
 PauseScene::PauseScene()
-    : SharedSceneHelpers("PAUSED", {
-          {"RESUME", std::nullopt, SceneAction::BackRequested,
-           270, 250, 260, 65}})
+    : SharedSceneHelpers("PAUSED")
 {
+    // Button bounds are {x, y, width, height}.
+    add_button("RESUME", {270, 250, 260, 65}, std::nullopt, SceneAction::BackRequested);
 }
-
-namespace {
-
-bool inside(int x, int y, int button_x, int button_y,
-            int button_width, int button_height)
-{
-    return x >= button_x && x < button_x + button_width &&
-           y >= button_y && y < button_y + button_height;
-}
-
-} // namespace
 
 void PauseScene::enter(const SceneContext& context)
 {
@@ -52,8 +38,7 @@ void PauseScene::render()
     Graphics::draw_ui_text(320, 610, scene_title(), {255, 255, 255, 1.0}, 6);
     Graphics::draw_ui_text(245, 560, "3D cube pause environment",
                            {175, 200, 225, 1.0}, 2);
-    draw_scene_button(scene_buttons()[0], 0, hovered_button(), pressed_button(),
-                      mouse_is_down());
+    draw_buttons();
     Graphics::draw_ui_text(250, 180, "Press P to resume", {220, 230, 240, 1.0}, 2);
 }
 

@@ -11,6 +11,17 @@ namespace Rogu {
 using ResourceId = std::uint32_t;
 using PetId = std::uint32_t;
 using TileId = std::uint32_t;
+using TrinketId = std::uint32_t;
+inline constexpr TrinketId BrassBell = 1;
+
+namespace StarterResource {
+inline constexpr ResourceId TurnStart = 1;
+inline constexpr ResourceId WhenHit = 2;
+inline constexpr ResourceId Strike = 3;
+inline constexpr ResourceId Guard = 4;
+inline constexpr ResourceId Mend = 5;
+inline constexpr ResourceId RelayRight = 6;
+}
 
 // Keep these IDs stable for future save data.
 enum class CharacterId : std::uint32_t
@@ -39,10 +50,12 @@ struct CombatStats
     int defence = 0;
 };
 
+using TileSockets = std::array<std::optional<ResourceId>, 4>;
+
 struct Tile
 {
     TileId id = 0;
-    std::array<std::optional<ResourceId>, 4> sockets{};
+    TileSockets sockets{};
     int energy = 100;
     bool stunned = false;
 };
@@ -75,6 +88,7 @@ struct PetState
     PetId id = 0;
     CombatStats stats;
     PetGrid grid;
+    std::optional<TrinketId> trinket;
 };
 
 } // namespace Rogu

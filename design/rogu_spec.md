@@ -49,13 +49,13 @@ Targets are defined by outcome resources rather than by a separate targeting res
 - Outcomes execute in socket order.
 - Tiles are the primary programmable units of a pet's engine.
 - A tile can be directly activated by another tile even if its own trigger conditions have not occurred.
-- Tiles have their own storage, separate from resources in the well bucket.
+- Tiles belong to the pet's board. Each tile can hold resources or have all four sockets empty.
 
 ### Tile recycling
 
-- A tile made entirely from common resources can be recycled freely, returning its resources.
+- A tile containing only common resources can be recycled freely, returning its resources and leaving its sockets empty.
 - A tile containing rare resources requires a special event to recycle. (Getting a one time token to use when crafting)
-- Tiles can be freely rearranged and rebuilt during a craft phase; crafting itself is not intended to impose additional rearrangement costs. Only locked in once moving to next location
+- Tile contents can be rearranged during Craft, subject to recycling rules. The build locks in when a battle route is confirmed.
 
 ## 3. The Well Bucket
 
@@ -76,21 +76,18 @@ The well's theme is that it brings up what the player needs to survive, but its 
 | Category | Storage |
 |---|---|
 | Resources | Well bucket |
-| Tiles | Separate tile storage |
 | Trinkets | Separate trinket storage |
 | Consumable player items | Separate consumable storage |
 
-Tiles, trinkets and consumable player items do not take up space in the well bucket.
+Trinkets and consumable player items have their own storage. Tiles stay on the pet's board.
 
 ## 4. Pet Construction and Grid Layout
 
 ### Grid shape and size
 
-- Each pet has a defined square-grid layout and a construction capacity.
+- Each pet has a defined square-grid footprint. Each position in that footprint is a tile with four sockets.
 - Pets can differ in dimensions, footprint, shape and available tile space.
-- Empty grid spaces are allowed.
-- Any cell in a pet's available grid can hold a tile.
-- Tile rotation is not needed.
+- The footprint can omit positions in the surrounding grid. A tile within the footprint can have empty resource sockets.
 - Grid capacity has no universal hard maximum; items, events and other effects may add space.
 
 ### Capacity and rarity
@@ -104,11 +101,26 @@ Pet rarity is associated with typical construction capacity:
 
 These are averages rather than fixed values. Individual pets may differ.
 
-### Tile placement
+### Resource placement
 
-- Tiles can be placed in any available grid cell.
-- Strategic placement is about which tiles are near one another and how their effects can form useful chains.
-- Placement is both a capacity puzzle and a programming puzzle.
+- The player arranges resources across the pet's tiles. Which resources are on neighboring tiles determines which effects can form useful chains.
+- Dropping onto an empty socket places the resource directly. When the target socket is occupied and the tile has room, shift the intervening resources toward the nearest empty socket in socket order. The dragged resource takes the targeted socket, and the other resources keep their relative order.
+- Preview shifts during a drag and apply them on drop. When a tile is full, outline the hovered resource in red to preview replacement. Dropping there replaces that resource and returns it to inventory.
+- Dragging an installed resource off the tiles and releasing it returns it to inventory.
+
+### First Craft prototype
+
+- All characters start with the same single pet and starting resources. The pet itself is a 2×2 board of four black tiles. Some sockets contain preinstalled resources so the pet and the resources can also be previewed together on the wardrobe's right door.
+- Generate the board from the pet's footprint. Each tile has four inset sockets. Empty sockets are black and turn grey on hover or selection. Installed resources show their symbols. The idle black fill can share the tile surface, with highlights drawn only when needed. Every socket retains its hit area.
+- Give resource triggers a pointed frame and outcomes a rounded frame in inventory and on the editable board. Resource symbols identify individual effects. Greyscale common resources and coloured rare resources are deferred.
+- Drag resources from the inventory onto sockets. Hovering over a resource shows its name and description in the Craft UI, including when the resource is installed in a tile.
+- Open Craft on the team formation. Click a team pet to zoom into its socket board within the same workspace. The X control zooms back to the formation.
+- Use Resources, Pets, and Trinkets inventory tabs. The Pets tab holds reserves. Drag pets between the reserve and the team or drag across the team to change formation order. An occupied slot swaps pets when the team is at capacity. Size the formation to show additional slots when capacity grows.
+- Drag a trinket onto a team pet or its slot on the socket board. Drag an equipped trinket back into the Trinkets tab to store it. The prototype gives every character one Brass Bell to try equipping and unequipping.
+- Tile inspection is a later interaction. Clicking a tile can bring it forward and zoom it in for a close-up.
+- Frame the pet workspace with the dark grey border shown in the Craft mockup. Build a ring from paired outer and inner points, with each pair connected to its neighbors by two triangles. Anchor the outer rim and give the inner points small, smoothly changing offsets. Use subtle variations in grey across the triangles. The border is decorative and the control hit areas stay fixed.
+- The first prototype initializes the shared starting loadout and supports resource placement. Resource effects stay inactive while the crafting state and interactions are built.
+- `GameState` owns the pet, tiles, and resources. An occupied socket can hold a resource instance with a stable `ResourceId`. The content registry maps that ID to its name and description. Presentation uses the same ID to look up a shared visual such as a texture or mesh. Texture handles and draw calls belong to presentation.
 
 ## 5. Tile Connections and Activation
 
@@ -306,7 +318,7 @@ An area consists of one complete progression loop:
 
 **Craft → Route Selection → Battle → Loot → Route Selection → Event → Well / Bucket → Craft (next area)**
 
-- **Craft:** Use retained resources to construct, rearrange and recycle tiles.
+- **Craft:** Use retained resources to fill and rearrange the contents of the pet's tiles and recycle resources.
 - **Battle:** Fight an enemy team.
 - **Loot:** Collect resources and other rewards.
 - **Event:** Resolve an event, discover a pet or handle another special interaction.
@@ -333,7 +345,7 @@ The planned scenes are:
 
 - **Main menu / title:** Start a run, open Unlocks, access settings and quit.
 - **Character select:** Choose the character and other pre-game run options before the first craft phase.
-- **Craft:** Construct, rearrange and recycle tiles; manage resources, trinkets and pets; and build and arrange the complete pet team. Pet formation is part of Craft rather than a separate scene.
+- **Craft:** Build, rearrange and recycle the contents of pet tiles. Manage resources, trinkets and pets and arrange the team within Craft.
 - **Route selection:** Choose one of three battles after Craft, or one of three events after Loot. The same reusable route-choice UI is used for both steps, but the choices are always all battles or all events. The user is free to go back and forth to Craft, being able to prepare for an upcoming battle before choosing it.
 - **Battle:** Resolve normal battles, bosses, special encounters and fights against past pets. These are content variations of the same Battle scene.
 - **Loot:** Present the battle result and collect rewards. A separate battle-results scene is not required.
@@ -440,7 +452,7 @@ While paused, the pause presentation may display the existing 3D cube scene as i
 2. **Tiles are programmable units.** Their triggers and outcomes determine their behaviour.
 3. **Placement creates strategy.** The arrangement of tiles determines which spatial activation chains are possible.
 4. **The grid stays readable.** Use a square grid while allowing diagonal relationships.
-5. **The grid is permissive.** Empty spaces are allowed, and any available cell can hold a tile.
+5. **The grid follows the pet's footprint.** Each tile can hold up to four resources, with empty sockets allowed.
 6. **Pets are the combatants.** HP and defence belong to the pet as a whole, not to each individual tile.
 7. **Engine disruption is deliberate, not routine.** Tile stun, sacrifice, cloning and similar effects are special mechanics rather than the standard result of taking damage.
 8. **Found pets can have character without exclusive content.** Starting tiles or trinkets can create a distinctive discovery, while remaining reusable elsewhere.
@@ -462,7 +474,6 @@ These questions remain unresolved or only partially specified.
 ### Tiles and resources
 
 - What are the full catalogue of trigger and outcome resources and their individual rules?
-- What is the exact construction recipe for a tile, including whether all four sockets must be filled or may be empty?
 - What exact counting convention is used for the pet-wide safeguard of 10 times total tile energy?
 - Can resources be upgraded or transformed?
 - What precisely qualifies as a common-only tile versus a tile containing rare resources for recycling purposes?
@@ -487,7 +498,7 @@ These questions remain unresolved or only partially specified.
 
 ## 14. Current Working Model
 
-The player selects a character who owns a team of pets. Each pet has innate combat stats and a distinctive grid layout, with capacity generally averaging around five cells for Common pets and ten for Rare pets. The player constructs each pet's engine by arranging tiles made from resources. Each tile has up to four interchangeable sockets containing trigger and/or outcome resources. Triggers use OR logic, and every matching event can cause an activation. All outcomes execute in socket order. Outcomes define their own targets and can directly activate other tiles through spatial relationships, including diagonals. Direct activations are processed through a FIFO queue, and can bypass the target tile's own triggers. Tiles have a 100-energy baseline per turn; outcomes cost energy, energy can be transferred between tiles, and temporary overflow or negative energy is allowed. A pet-wide safeguard limits runaway activation chains. Trinkets provide passive effects and may modify pets or their engines.
+The player selects a character who owns a team of pets. Each pet has innate combat stats and a distinctive grid layout, with capacity generally averaging around five cells for Common pets and ten for Rare pets. The player constructs each pet's engine by arranging resources across its tiles. Each tile has up to four interchangeable sockets containing trigger and/or outcome resources. Triggers use OR logic, and every matching event can cause an activation. All outcomes execute in socket order. Outcomes define their own targets and can directly activate other tiles through spatial relationships, including diagonals. Direct activations are processed through a FIFO queue, and can bypass the target tile's own triggers. Tiles have a 100-energy baseline per turn; outcomes cost energy, energy can be transferred between tiles, and temporary overflow or negative energy is allowed. A pet-wide safeguard limits runaway activation chains. Trinkets provide passive effects and may modify pets or their engines.
 
 The run proceeds through repeated areas. Each area contains a craft phase, an event, a battle, loot collection and a well interaction. At the well, the player chooses which resources to retain in a limited-capacity bucket for the next craft phase. At each location choice, the player selects one of three options of the same location type.
 
@@ -501,3 +512,8 @@ This model captures the current direction while keeping unresolved numerical rul
 - Changing the environment but not changing what the player does in the environment is what causes bad replayability
 - Be intentionally weird
 - Some rare fights can be against your past pets
+
+## Random notes
+- The right hand side of the wardrobe might contain a list of starting resources
+- And / or a starting pet shape?
+- We can do both by displaying the resources pre built onto the pet

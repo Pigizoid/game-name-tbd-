@@ -1,4 +1,5 @@
 #include "character_select_scene.h"
+#include "../presentation/resource_visuals.h"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +34,7 @@ constexpr double NamePanelTop = 1.50;
 constexpr double PowersPanelBottom = -1.46;
 constexpr double PowersPanelTop = 0.35;
 constexpr Colour DoorPanelColour{99, 56, 37};
+constexpr Colour RightPanelColour{132, 74, 45};
 
 void add_quad(Mesh& mesh, const std::array<Vec3, 4>& vertices, Colour colour)
 {
@@ -107,7 +109,7 @@ Mesh make_door(bool left)
                 {DoorPanelRight, PowersPanelTop, DoorPanelSurface}, DoorPanelColour);
     } else {
         add_box(mesh, {low + 0.13, -1.57, 0.09}, {high - 0.13, 1.61, 0.12}, Trim);
-        add_box(mesh, {low + 0.21, -1.46, 0.12}, {high - 0.21, 1.50, 0.14}, {132, 74, 45});
+        add_box(mesh, {low + 0.21, -1.46, 0.12}, {high - 0.21, 1.50, 0.14}, RightPanelColour);
     }
 
     const double handle = left ? high - 0.12 : low + 0.12;
@@ -169,6 +171,61 @@ const Mesh& door_text_mesh(const ContentRegistry& content, std::size_t character
         return result;
     }();
     return meshes[character];
+}
+
+Mesh make_starter_preview()
+{
+    Graphics::Texture texture;
+    texture.width = 112;
+    texture.height = 240;
+    const auto colour = shade(RightPanelColour, 0.80);
+    const auto packed = [](Colour ink) {
+        return (static_cast<uint32_t>(ink.r) << 24) | (static_cast<uint32_t>(ink.g) << 16)
+               | (static_cast<uint32_t>(ink.b) << 8) | 0xffu;
+    };
+    texture.rgba8.assign(texture.width * texture.height, packed(colour));
+    const auto paint = [&](int x, int y, int width, int height, Colour ink) {
+        for (int row = y; row < y + height; ++row) {
+            std::fill_n(texture.rgba8.begin() + row * texture.width + x, width, packed(ink));
+        }
+    };
+    Graphics::draw_texture_text(texture, 23, 63, "STARTER PET", Cream);
+    const auto pet = GameState::make_starter_pet();
+    constexpr int tile_step = 42;
+    constexpr int tile_face = 39;
+    constexpr int base_y = 87;
+    const int base_x = (texture.width - pet.grid.width * tile_step) / 2;
+    const int body_width = (pet.grid.width - 1) * tile_step + tile_face;
+    const int body_height = (pet.grid.height - 1) * tile_step + tile_face;
+    paint(base_x - 3, base_y - 3, body_width + 6, body_height + 6, {128, 127, 108});
+    paint(base_x - 1, base_y - 1, body_width + 2, body_height + 2, {57, 63, 54});
+    for (int row = 0; row < pet.grid.height; ++row) {
+        for (int column = 0; column < pet.grid.width; ++column) {
+            const auto& tile = pet.grid.at({column, row});
+            if (!tile) {
+                continue;
+            }
+            const int x = base_x + column * tile_step;
+            const int y = base_y + row * tile_step;
+            paint(x, y, tile_face, tile_face, {29, 33, 31});
+            for (std::size_t socket = 0; socket < tile->sockets.size(); ++socket) {
+                if (tile->sockets[socket]) {
+                    const int left = x + 6 + static_cast<int>(socket % 2) * 18;
+                    const int top = y + 6 + static_cast<int>(socket / 2) * 18;
+                    draw_resource_pixels(*tile->sockets[socket], [&](int px, int py, Colour ink) {
+                        paint(left + px, top + py, 1, 1, ink);
+                    });
+                }
+            }
+        }
+    }
+    Mesh mesh;
+    constexpr double surface = DoorPanelSurface + 0.004;
+    add_quad(mesh, {{{-0.23, -1.46, surface}, {-0.23, 1.50, surface},
+                     {-1.59, 1.50, surface}, {-1.59, -1.46, surface}}}, colour);
+    mesh.uvs = {{0.0, 1.0}, {0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}};
+    mesh.material.texture = Graphics::create_texture(std::move(texture));
+    return mesh;
 }
 
 void add_rod(Mesh& mesh, Vec3 start, Vec3 end, double width, Colour colour)
@@ -298,6 +355,7 @@ void CharacterSelectScene::enter(const SceneContext& context)
     static const Mesh cabinet = make_cabinet();
     static const Mesh left = make_door(true);
     static const Mesh right = make_door(false);
+    static const Mesh preview = make_starter_preview();
     render_list.clear();
     render_list.submit(cabinet, {WardrobePosition});
     const Graphics::Transform left_hinge{{-Hinge, WardrobePosition.y, WardrobePosition.z}};
@@ -307,7 +365,9 @@ void CharacterSelectScene::enter(const SceneContext& context)
         left_door_text = render_list.submit(door_text_mesh(*context.content, character_index(context)),
                                            left_hinge);
     }
-    right_door = render_list.submit(right, {{Hinge, WardrobePosition.y, WardrobePosition.z}});
+    const Graphics::Transform right_hinge{{Hinge, WardrobePosition.y, WardrobePosition.z}};
+    right_door = render_list.submit(right, right_hinge);
+    right_door_preview = render_list.submit(preview, right_hinge);
     outfit = render_list.submit(outfit_mesh(CharacterId::Keeper), {WardrobePosition});
 }
 
@@ -351,7 +411,9 @@ void CharacterSelectScene::render_wardrobe(double openness)
         if (left_door_text) {
             render_list.set_rotation(*left_door_text, left_rotation);
         }
-        render_list.set_rotation(right_door, {0.0, -DoorSwing * openness, 0.0});
+        const Vec3 right_rotation{0.0, -DoorSwing * openness, 0.0};
+        render_list.set_rotation(right_door, right_rotation);
+        render_list.set_rotation(right_door_preview, right_rotation);
     }
 
     const auto& context = scene_context();

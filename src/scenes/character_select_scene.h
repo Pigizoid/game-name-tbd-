@@ -21,6 +21,7 @@ private:
     Graphics::RenderList render_list;
     Graphics::InstanceId left_door = 0;
     Graphics::InstanceId right_door = 0;
+    Graphics::InstanceId right_door_preview = 0;
     std::optional<Graphics::InstanceId> left_door_text;
     Graphics::InstanceId outfit = 0;
 };

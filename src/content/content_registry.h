@@ -12,6 +12,9 @@ struct ResourceDefinition
 {
     ResourceId id = 0;
     std::string name;
+    enum class Role { Trigger, Outcome };
+    Role role = Role::Outcome;
+    std::string description;
 };
 
 struct CharacterDefinition
@@ -20,11 +23,19 @@ struct CharacterDefinition
     const char* name;
 };
 
+struct TrinketDefinition
+{
+    const char* name;
+    const char* description;
+};
+
 class ContentRegistry
 {
 public:
+    ContentRegistry();
     void add_resource(ResourceDefinition definition);
     const ResourceDefinition* find_resource(ResourceId id) const;
+    const TrinketDefinition* find_trinket(TrinketId id) const;
     const std::array<CharacterDefinition, 3>& characters() const { return character_definitions; }
 
 private:

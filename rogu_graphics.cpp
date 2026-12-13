@@ -4404,6 +4404,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }
         
         case WM_LBUTTONDOWN:
+            SetCapture(hwnd);
             processEventButton(WINDOWDATA.input.lMouseButton, true);
         break;
         case WM_MOUSEMOVE:
@@ -4414,6 +4415,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         break;
         case WM_LBUTTONUP:
             processEventButton(WINDOWDATA.input.lMouseButton, false);
+            if (GetCapture() == hwnd) {
+                ReleaseCapture();
+            }
+        break;
+        case WM_CAPTURECHANGED:
+            WINDOWDATA.input.lMouseButton.held = 0;
         break;
         
         case WM_RBUTTONDOWN:

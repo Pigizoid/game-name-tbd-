@@ -88,7 +88,7 @@ void draw_shadow(const UiRect& bounds)
 } // namespace
 
 MainMenuScene::MainMenuScene()
-    : SharedSceneHelpers("MAIN MENU"), layout(make_layout())
+    : SharedSceneHelpers("MAIN MENU", "fade-black", "fade-black"), layout(make_layout())
 {
     add_button("PLAY", layout.play, SceneId::CharacterSelect,
                SceneAction::None, [](const SceneContext& context) {

@@ -3,7 +3,7 @@
 namespace Rogu {
 
 CraftScene::CraftScene()
-    : SharedSceneHelpers("CRAFT")
+    : SharedSceneHelpers("CRAFT", "fade-black")
 {
     // Button bounds are {x, y, width, height}.
     add_button("CHOOSE BATTLE", {260, 520, 280, 60}, SceneId::BattleRouteSelection);

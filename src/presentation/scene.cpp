@@ -1,5 +1,6 @@
 #include "scene.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace Rogu {
@@ -12,6 +13,7 @@ void SceneManager::register_scene(SceneId id, Factory factory)
 void SceneManager::start(SceneId id, const SceneContext& scene_context)
 {
     context = scene_context;
+    transition.reset();
     switch_to(id, SceneTransitionPolicy::Recreate);
 }
 
@@ -24,6 +26,19 @@ SceneOutput SceneManager::update(const SceneInput& input)
 
     const bool pause_pressed = input.key_down(SceneKey::P) && !pause_key_was_down;
     pause_key_was_down = input.key_down(SceneKey::P);
+    if (transition) {
+        if (transition->elapsed < transition->duration) {
+            transition->elapsed += input.delta_time;
+        } else {
+            const auto destination = transition->destination;
+            transition.reset();
+            if (destination) {
+                switch_to(*destination, SceneTransitionPolicy::Recreate);
+            }
+        }
+        return {};
+    }
+
     if (pause_pressed && active_id == SceneId::Pause &&
         paused_scene_id.has_value()) {
         return {SceneAction::BackRequested, std::nullopt,
@@ -41,7 +56,7 @@ SceneOutput SceneManager::update(const SceneInput& input)
 
 void SceneManager::apply(const SceneOutput& output)
 {
-    if (output.action == SceneAction::QuitRequested) {
+    if (transition || output.action == SceneAction::QuitRequested) {
         return;
     }
 
@@ -53,15 +68,32 @@ void SceneManager::apply(const SceneOutput& output)
         return;
     }
 
-    if (output.next_scene.has_value()) {
+    if (output.next_scene && output.next_scene != active_id) {
+        if (output.transition_policy == SceneTransitionPolicy::Recreate) {
+            begin_transition(SceneTransitionPhase::Exit, output.next_scene);
+            if (transition) {
+                return;
+            }
+        }
         switch_to(*output.next_scene, output.transition_policy);
     }
 }
 
 void SceneManager::render()
 {
-    if (active_scene) {
+    if (transition) {
+        const double progress = std::clamp(transition->elapsed / transition->duration, 0.0, 1.0);
+        active_scene->render_transition(transition->phase, progress);
+    } else if (active_scene) {
         active_scene->render();
+    }
+}
+
+void SceneManager::begin_transition(SceneTransitionPhase phase, std::optional<SceneId> destination)
+{
+    const double duration = active_scene->transition_duration(phase);
+    if (duration > 0.0) {
+        transition = Transition{phase, duration, destination};
     }
 }
 
@@ -94,6 +126,9 @@ void SceneManager::switch_to(SceneId id, SceneTransitionPolicy policy)
 
     active_id = id;
     active_scene->enter(context);
+    if (policy == SceneTransitionPolicy::Recreate) {
+        begin_transition(SceneTransitionPhase::Entry);
+    }
 }
 
 bool SceneManager::pause_enabled(SceneId id) const

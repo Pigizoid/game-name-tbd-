@@ -67,6 +67,12 @@ enum class SceneTransitionPolicy
     Preserve
 };
 
+enum class SceneTransitionPhase
+{
+    Entry,
+    Exit
+};
+
 struct SceneOutput
 {
     SceneAction action = SceneAction::None;
@@ -89,6 +95,8 @@ public:
     virtual void leave() = 0;
     virtual SceneOutput update(const SceneInput& input) = 0;
     virtual void render() = 0;
+    virtual double transition_duration(SceneTransitionPhase) const { return 0.0; }
+    virtual void render_transition(SceneTransitionPhase, double) { render(); }
 };
 
 class SceneManager
@@ -103,6 +111,16 @@ public:
     void render();
 
 private:
+    struct Transition
+    {
+        SceneTransitionPhase phase;
+        double duration;
+        std::optional<SceneId> destination;
+        double elapsed = 0.0;
+    };
+
+    void begin_transition(SceneTransitionPhase phase,
+                          std::optional<SceneId> destination = std::nullopt);
     void switch_to(SceneId id, SceneTransitionPolicy policy);
     bool pause_enabled(SceneId id) const;
 
@@ -112,6 +130,7 @@ private:
     std::unique_ptr<Scene> active_scene;
     std::optional<SceneId> active_id;
     std::optional<SceneId> paused_scene_id;
+    std::optional<Transition> transition;
     bool pause_key_was_down = false;
 };
 

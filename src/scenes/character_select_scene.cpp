@@ -3,7 +3,7 @@
 namespace Rogu {
 
 CharacterSelectScene::CharacterSelectScene()
-    : SharedSceneHelpers("CHARACTER SELECT")
+    : SharedSceneHelpers("CHARACTER SELECT", "fade-black", "fade-black")
 {
     // Button bounds are {x, y, width, height}.
     add_button("START RUN", {260, 520, 280, 60}, SceneId::Craft);

@@ -1,12 +1,49 @@
 #include "shared_scene_helpers.h"
 
 #include <iostream>
+#include <stdexcept>
 
 namespace Rogu {
 
-SharedSceneHelpers::SharedSceneHelpers(const char* scene_title)
-    : title(scene_title)
+SharedSceneHelpers::SharedSceneHelpers(const char* scene_title,
+                                       std::string_view entry_slug,
+                                       std::string_view exit_slug)
+    : title(scene_title), entry_effect(transition_effect(entry_slug)),
+      exit_effect(transition_effect(exit_slug))
 {
+}
+
+SharedSceneHelpers::TransitionEffect SharedSceneHelpers::transition_effect(std::string_view slug)
+{
+    if (slug.empty()) {
+        return TransitionEffect::None;
+    }
+    if (slug == "fade-black") {
+        return TransitionEffect::FadeBlack;
+    }
+    throw std::invalid_argument("Unknown scene transition slug");
+}
+
+SharedSceneHelpers::TransitionEffect SharedSceneHelpers::transition_effect(SceneTransitionPhase phase) const
+{
+    return phase == SceneTransitionPhase::Entry ? entry_effect : exit_effect;
+}
+
+double SharedSceneHelpers::transition_duration(SceneTransitionPhase phase) const
+{
+    constexpr double fade_duration = 0.25;
+    return transition_effect(phase) == TransitionEffect::FadeBlack ? fade_duration : 0.0;
+}
+
+void SharedSceneHelpers::render_transition(SceneTransitionPhase phase, double progress)
+{
+    render();
+    if (transition_effect(phase) == TransitionEffect::FadeBlack) {
+        int width = 0, height = 0;
+        Graphics::screen_size(width, height);
+        const double opacity = phase == SceneTransitionPhase::Entry ? 1.0 - progress : progress;
+        Graphics::draw_ui_rect(0, 0, width, height, {0, 0, 0, opacity});
+    }
 }
 
 void SharedSceneHelpers::add_button(const char* label, UiRect bounds,

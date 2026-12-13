@@ -5110,8 +5110,33 @@ namespace Graphics {
 
     void draw_ui_rect(int x, int y, int width, int height, Colour colour)
     {
-        render_2d_RECT(x, y, width, height,
-                       std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+        if (colour.a <= 0.0) {
+            return;
+        }
+        if (colour.a >= 1.0) {
+            render_2d_RECT(x, y, width, height,
+                           std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+            return;
+        }
+
+        const int left = std::max(0, x);
+        const int right = std::min(WIDTH, x + width);
+        const int bottom = std::max(0, y);
+        const int top = std::min(HEIGHT, y + height);
+        const int alpha = static_cast<int>(colour.a * 255.0 + 0.5);
+        const int inverse_alpha = 255 - alpha;
+        const int red = colour.r * alpha;
+        const int green = colour.g * alpha;
+        const int blue = colour.b * alpha;
+        for (int row = bottom; row < top; ++row) {
+            for (int column = left; column < right; ++column) {
+                auto& pixel = WINDOWBUFFER.colour_buffer[(HEIGHT - 1 - row) * WIDTH + column];
+                const uint32_t r = (red + ((pixel >> 16) & 0xff) * inverse_alpha + 127) / 255;
+                const uint32_t g = (green + ((pixel >> 8) & 0xff) * inverse_alpha + 127) / 255;
+                const uint32_t b = (blue + (pixel & 0xff) * inverse_alpha + 127) / 255;
+                pixel = (r << 16) | (g << 8) | b;
+            }
+        }
     }
 
     void draw_ui_text(int x, int y, const char* text, Colour colour, int scale)

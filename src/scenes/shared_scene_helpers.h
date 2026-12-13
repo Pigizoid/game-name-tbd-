@@ -3,6 +3,7 @@
 #include "../presentation/scene.h"
 
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace Rogu {
@@ -19,11 +20,15 @@ struct UiRect
 class SharedSceneHelpers : public Scene
 {
 public:
-    explicit SharedSceneHelpers(const char* scene_title);
+    explicit SharedSceneHelpers(const char* scene_title,
+                                std::string_view entry_slug = {},
+                                std::string_view exit_slug = {});
 
     void enter(const SceneContext& context) override;
     void leave() override;
     SceneOutput update(const SceneInput& input) override;
+    double transition_duration(SceneTransitionPhase phase) const override;
+    void render_transition(SceneTransitionPhase phase, double progress) override;
 
 protected:
     using ButtonClick = void (*)(const SceneContext&);
@@ -37,6 +42,15 @@ protected:
     const char* scene_title() const { return title; }
 
 private:
+    enum class TransitionEffect
+    {
+        None,
+        FadeBlack
+    };
+
+    static TransitionEffect transition_effect(std::string_view slug);
+    TransitionEffect transition_effect(SceneTransitionPhase phase) const;
+
     struct ButtonDefinition
     {
         const char* label;
@@ -47,6 +61,8 @@ private:
     };
 
     const char* title;
+    TransitionEffect entry_effect;
+    TransitionEffect exit_effect;
     std::vector<ButtonDefinition> buttons;
     SceneContext context;
     int hovered_button_index = -1;

@@ -38,6 +38,11 @@ double SharedSceneHelpers::transition_duration(SceneTransitionPhase phase) const
 void SharedSceneHelpers::render_transition(SceneTransitionPhase phase, double progress)
 {
     render();
+    draw_transition_overlay(phase, progress);
+}
+
+void SharedSceneHelpers::draw_transition_overlay(SceneTransitionPhase phase, double progress) const
+{
     if (transition_effect(phase) == TransitionEffect::FadeBlack) {
         int width = 0, height = 0;
         Graphics::screen_size(width, height);
@@ -121,17 +126,27 @@ void SharedSceneHelpers::draw_buttons() const
 {
     for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
         const ButtonDefinition& button = buttons[i];
-        const UiRect& bounds = button.bounds;
-        Graphics::Colour colour{55, 105, 165, 1.0};
+        ButtonState state = ButtonState::Idle;
         if (pressed_button_index == i && mouse_down) {
-            colour = {35, 75, 125, 1.0};
+            state = ButtonState::Pressed;
         } else if (hovered_button_index == i) {
-            colour = {90, 170, 235, 1.0};
+            state = ButtonState::Hovered;
         }
-        Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, colour);
-        Graphics::draw_ui_text(bounds.x + 20, bounds.y + bounds.height / 2 - 8,
-                               button.label, {255, 255, 255, 1.0}, 3);
+        draw_button(button.label, button.bounds, state);
     }
+}
+
+void SharedSceneHelpers::draw_button(const char* label, const UiRect& bounds, ButtonState state) const
+{
+    Graphics::Colour colour{55, 105, 165, 1.0};
+    if (state == ButtonState::Pressed) {
+        colour = {35, 75, 125, 1.0};
+    } else if (state == ButtonState::Hovered) {
+        colour = {90, 170, 235, 1.0};
+    }
+    Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, colour);
+    Graphics::draw_ui_text(bounds.x + 20, bounds.y + bounds.height / 2 - 8,
+                           label, {255, 255, 255, 1.0}, 3);
 }
 
 } // namespace Rogu

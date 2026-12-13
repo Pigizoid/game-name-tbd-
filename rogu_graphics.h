@@ -131,6 +131,8 @@ namespace Graphics {
     void mark_mesh_changed(Mesh& mesh);
 
     TextureId create_texture(Texture texture);
+    // Texture coordinates here are pixels from the top-left corner.
+    void draw_texture_text(Texture& texture, int x, int y, const char* text, Colour colour, int scale = 1);
     TextureId load_texture(const char* path);
     bool destroy_texture(TextureId texture);
     bool sample_texture(TextureId texture, double u, double v,

@@ -1,22 +1,400 @@
 #include "character_select_scene.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 namespace Rogu {
+
+namespace {
+
+using Graphics::Colour;
+using Graphics::Mesh;
+using Graphics::Vec3;
+
+constexpr Vec3 WardrobePosition{0.0, 0.24, 9.2};
+constexpr double Hinge = 1.82;
+constexpr double DoorSwing = 2;
+constexpr double CameraTravel = 2.0;
+constexpr double WardrobeDuration = 0.85;
+constexpr double FadeFraction = 0.25 / WardrobeDuration;
+constexpr Colour Cream{247, 227, 185};
+constexpr Colour Gold{223, 175, 99};
+constexpr Colour Wood{138, 78, 48};
+constexpr Colour Trim{172, 104, 61};
+constexpr double DoorPanelLeft = 0.22;
+constexpr double DoorPanelRight = 1.60;
+constexpr double DoorPanelSurface = 0.14;
+constexpr double NamePanelBottom = 0.73;
+constexpr double NamePanelTop = 1.50;
+constexpr double PowersPanelBottom = -1.46;
+constexpr double PowersPanelTop = 0.35;
+constexpr Colour DoorPanelColour{99, 56, 37};
+
+void add_quad(Mesh& mesh, const std::array<Vec3, 4>& vertices, Colour colour)
+{
+    const int first = static_cast<int>(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), vertices.begin(), vertices.end());
+    mesh.triangles.push_back({first, first + 1, first + 2});
+    mesh.triangles.push_back({first, first + 2, first + 3});
+    mesh.triangle_colours.insert(mesh.triangle_colours.end(), 2, colour);
+}
+
+Colour shade(Colour colour, double factor)
+{
+    return {static_cast<int>(colour.r * factor), static_cast<int>(colour.g * factor),
+            static_cast<int>(colour.b * factor)};
+}
+
+void add_box(Mesh& mesh, Vec3 low, Vec3 high, Colour colour)
+{
+    const Vec3 a{low.x, low.y, low.z};
+    const Vec3 b{low.x, high.y, low.z};
+    const Vec3 c{high.x, high.y, low.z};
+    const Vec3 d{high.x, low.y, low.z};
+    const Vec3 e{low.x, low.y, high.z};
+    const Vec3 f{low.x, high.y, high.z};
+    const Vec3 g{high.x, high.y, high.z};
+    const Vec3 h{high.x, low.y, high.z};
+    add_quad(mesh, {a, b, c, d}, colour);
+    add_quad(mesh, {h, g, f, e}, shade(colour, 0.80));
+    add_quad(mesh, {e, f, b, a}, shade(colour, 0.72));
+    add_quad(mesh, {d, c, g, h}, shade(colour, 0.84));
+    add_quad(mesh, {b, f, g, c}, shade(colour, 1.18));
+    add_quad(mesh, {e, a, d, h}, shade(colour, 0.64));
+}
+
+Mesh make_cabinet()
+{
+    Mesh mesh;
+    add_box(mesh, {-1.94, -1.86, 0.03}, {-1.72, 1.91, 1.13}, Wood);
+    add_box(mesh, {1.72, -1.86, 0.03}, {1.94, 1.91, 1.13}, Wood);
+    add_box(mesh, {-1.72, -1.85, 0.96}, {1.72, 1.88, 1.13}, {65, 42, 34});
+    for (int index = 0; index < 5; ++index) {
+        const double x = -1.71 + index * 0.685;
+        const Colour plank = index % 2 == 0 ? Colour{85, 53, 39} : Colour{92, 57, 41};
+        add_box(mesh, {x, -1.85, 0.91}, {x + 0.666, 1.88, 0.96}, plank);
+    }
+    add_box(mesh, {-1.72, -1.77, 0.05}, {1.72, -1.65, 0.92}, {115, 69, 46});
+    add_box(mesh, {-1.99, -1.97, -0.07}, {1.99, -1.77, 1.19}, Wood);
+    add_box(mesh, {-2.02, -1.88, -0.13}, {2.02, -1.80, 1.20}, Trim);
+    add_box(mesh, {-1.81, -2.10, 0.02}, {-1.53, -1.96, 0.35}, Wood);
+    add_box(mesh, {1.53, -2.10, 0.02}, {1.81, -1.96, 0.35}, Wood);
+    add_box(mesh, {-1.95, 1.78, 0.04}, {1.95, 2.01, 1.13}, Wood);
+    add_box(mesh, {-2.04, 1.94, -0.09}, {2.04, 2.10, 1.19}, Trim);
+    add_box(mesh, {-2.08, 2.07, -0.14}, {2.08, 2.14, 1.23}, Wood);
+    add_box(mesh, {-1.72, 1.25, 0.43}, {1.72, 1.32, 0.52}, {153, 113, 70});
+    return mesh;
+}
+
+Mesh make_door(bool left)
+{
+    Mesh mesh;
+    const double low = left ? 0.02 : -1.80;
+    const double high = left ? 1.80 : -0.02;
+    add_box(mesh, {low, -1.73, -0.12}, {high, 1.77, 0.09}, Wood);
+    add_box(mesh, {low + 0.12, -1.57, -0.17}, {high - 0.12, 1.61, -0.12}, Trim);
+    add_box(mesh, {low + 0.21, -1.47, -0.19}, {high - 0.21, 1.51, -0.17}, {149, 86, 51});
+    if (left) {
+        add_box(mesh, {low + 0.13, 0.62, 0.09}, {high - 0.13, 1.61, 0.12}, Trim);
+        add_box(mesh, {DoorPanelLeft, NamePanelBottom, 0.12},
+                {DoorPanelRight, NamePanelTop, DoorPanelSurface}, DoorPanelColour);
+        add_box(mesh, {low + 0.13, -1.57, 0.09}, {high - 0.13, 0.46, 0.12}, Trim);
+        add_box(mesh, {DoorPanelLeft, PowersPanelBottom, 0.12},
+                {DoorPanelRight, PowersPanelTop, DoorPanelSurface}, DoorPanelColour);
+    } else {
+        add_box(mesh, {low + 0.13, -1.57, 0.09}, {high - 0.13, 1.61, 0.12}, Trim);
+        add_box(mesh, {low + 0.21, -1.46, 0.12}, {high - 0.21, 1.50, 0.14}, {132, 74, 45});
+    }
+
+    const double handle = left ? high - 0.12 : low + 0.12;
+    add_box(mesh, {handle - 0.05, -0.07, -0.26}, {handle + 0.05, 0.07, -0.12}, Gold);
+    return mesh;
+}
+
+int text_width(std::string_view text, int scale)
+{
+    return (static_cast<int>(text.size()) * 6 - 1) * scale;
+}
+
+Mesh make_door_text(const CharacterDefinition& character)
+{
+    constexpr int name_height = 62;
+    constexpr int powers_height = 144;
+    Graphics::Texture texture;
+    texture.width = 112;
+    texture.height = name_height + powers_height;
+    // The inside panel is the shaded back face of the wood mesh.
+    const Colour background = shade(DoorPanelColour, 0.80);
+    const uint32_t panel_colour = (static_cast<uint32_t>(background.r) << 24)
+                                | (static_cast<uint32_t>(background.g) << 16)
+                                | (static_cast<uint32_t>(background.b) << 8) | 0xffu;
+    texture.rgba8.assign(texture.width * texture.height, panel_colour);
+    const auto draw_line = [&](const char* text, int y, Colour colour, int scale) {
+        Graphics::draw_texture_text(texture, (texture.width - text_width(text, scale)) / 2,
+                                    y, text, colour, scale);
+    };
+    draw_line(character.name, (name_height - 14) / 2, Cream, 2);
+    draw_line("POWERS", name_height + 44, Gold, 2);
+    draw_line("PENDING", name_height + 65, Cream, 1);
+
+    Mesh mesh;
+    constexpr double surface = DoorPanelSurface + 0.004;
+    const auto add_panel = [&](double bottom, double top, double uv_top, double uv_bottom) {
+        // The right edge in door coordinates is the left edge viewed from inside.
+        add_quad(mesh, {{{DoorPanelRight, bottom, surface}, {DoorPanelRight, top, surface},
+                         {DoorPanelLeft, top, surface}, {DoorPanelLeft, bottom, surface}}}, background);
+        mesh.uvs.insert(mesh.uvs.end(), {{0.0, uv_bottom}, {0.0, uv_top},
+                                       {1.0, uv_top}, {1.0, uv_bottom}});
+    };
+    const double split = static_cast<double>(name_height) / texture.height;
+    add_panel(NamePanelBottom, NamePanelTop, 0.0, split);
+    add_panel(PowersPanelBottom, PowersPanelTop, split, 1.0);
+    mesh.material.texture = Graphics::create_texture(std::move(texture));
+    return mesh;
+}
+
+const Mesh& door_text_mesh(const ContentRegistry& content, std::size_t character)
+{
+    // The built-in roster and its presentation assets are shared across scene visits.
+    static const auto meshes = [&content] {
+        std::vector<Mesh> result;
+        result.reserve(content.characters().size());
+        for (const auto& definition : content.characters()) {
+            result.push_back(make_door_text(definition));
+        }
+        return result;
+    }();
+    return meshes[character];
+}
+
+void add_rod(Mesh& mesh, Vec3 start, Vec3 end, double width, Colour colour)
+{
+    const double dx = end.x - start.x;
+    const double dy = end.y - start.y;
+    const double scale = width / (2.0 * std::hypot(dx, dy));
+    const double x = dy * scale;
+    const double y = -dx * scale;
+    add_quad(mesh, {{{start.x + x, start.y + y, start.z},
+                     {start.x - x, start.y - y, start.z},
+                     {end.x - x, end.y - y, end.z},
+                     {end.x + x, end.y + y, end.z}}}, colour);
+}
+
+Mesh make_outfit(Colour cloth, Colour accent)
+{
+    Mesh mesh;
+    constexpr Colour hanger{181, 150, 113};
+    constexpr double z = 0.34;
+    add_rod(mesh, {-0.57, 0.58, z}, {0.0, 0.89, z}, 0.045, hanger);
+    add_rod(mesh, {0.0, 0.89, z}, {0.57, 0.58, z}, 0.045, hanger);
+    add_rod(mesh, {0.0, 0.88, z}, {0.0, 1.13, z}, 0.052, hanger);
+    add_rod(mesh, {0.0, 1.13, z}, {-0.06, 1.23, z}, 0.052, hanger);
+    add_rod(mesh, {-0.06, 1.23, z}, {-0.02, 1.31, z}, 0.052, hanger);
+    add_rod(mesh, {-0.02, 1.31, z}, {0.09, 1.32, z}, 0.052, hanger);
+    add_rod(mesh, {0.09, 1.32, z}, {0.14, 1.25, z}, 0.052, hanger);
+
+    add_quad(mesh, {{{-0.44, -0.90, 0.29}, {-0.53, 0.58, 0.29},
+                     {0.53, 0.58, 0.29}, {0.44, -0.90, 0.29}}}, cloth);
+    add_quad(mesh, {{{-0.77, 0.04, 0.30}, {-0.96, 0.37, 0.30},
+                     {-0.52, 0.59, 0.30}, {-0.46, 0.24, 0.30}}}, shade(cloth, 0.83));
+    add_quad(mesh, {{{0.46, 0.24, 0.30}, {0.52, 0.59, 0.30},
+                     {0.96, 0.37, 0.30}, {0.77, 0.04, 0.30}}}, shade(cloth, 0.89));
+    add_quad(mesh, {{{-0.44, -0.90, 0.28}, {-0.52, 0.54, 0.28},
+                     {-0.29, 0.46, 0.28}, {-0.25, -0.84, 0.28}}}, shade(cloth, 0.88));
+    add_quad(mesh, {{{-0.44, -0.90, 0.27}, {-0.45, -0.80, 0.27},
+                     {0.45, -0.80, 0.27}, {0.44, -0.90, 0.27}}}, shade(cloth, 0.72));
+    add_quad(mesh, {{{-0.10, 0.42, 0.26}, {-0.25, 0.58, 0.26},
+                     {0.25, 0.58, 0.26}, {0.10, 0.42, 0.26}}}, shade(cloth, 0.53));
+    add_box(mesh, {0.18, 0.11, 0.24}, {0.34, 0.27, 0.28}, accent);
+    return mesh;
+}
+
+const Mesh& outfit_mesh(CharacterId id)
+{
+    static const Mesh keeper = make_outfit({188, 69, 52}, {240, 181, 100});
+    static const Mesh tinker = make_outfit({69, 126, 158}, {221, 187, 122});
+    static const Mesh scout = make_outfit({112, 141, 77}, {233, 209, 131});
+    switch (id) {
+    case CharacterId::Tinker: return tinker;
+    case CharacterId::Scout: return scout;
+    case CharacterId::Keeper: return keeper;
+    }
+    return keeper;
+}
+
+std::size_t character_index(const SceneContext& context)
+{
+    const auto& characters = context.content->characters();
+    if (context.game_state) {
+        for (std::size_t index = 0; index < characters.size(); ++index) {
+            if (characters[index].id == context.game_state->selected_character) {
+                return index;
+            }
+        }
+    }
+    return 0;
+}
+
+void cycle_character(const SceneContext& context, int step)
+{
+    if (context.game_state && context.content) {
+        const auto& characters = context.content->characters();
+        const int count = static_cast<int>(characters.size());
+        const int index = static_cast<int>(character_index(context));
+        context.game_state->selected_character = characters[(index + count + step) % count].id;
+    }
+}
+
+void draw_centered_text(int x, int y, const char* text, Colour colour, int scale)
+{
+    const int width = text_width(text, scale);
+    Graphics::draw_ui_text(x - width / 2, y, text, colour, scale);
+}
+
+void draw_background(int width, int height, double openness)
+{
+    for (int y = 0; y < height; ++y) {
+        const int light = 11 - 11 * std::abs(y - height / 2) / (height / 2);
+        Graphics::draw_ui_rect(0, y, width, 1, {24 + light, 34 + light, 33 + light});
+    }
+    const int shadow_y = 252 - static_cast<int>(41 * openness);
+    const double shadow_radius = 207.0 + 58.0 * openness;
+    for (int row = -22; row <= 22; ++row) {
+        const double y = row / 22.0;
+        const int radius = static_cast<int>(shadow_radius * std::sqrt(1.0 - y * y));
+        Graphics::draw_ui_rect(width / 2 - radius, shadow_y + row, radius * 2, 1,
+                               {12, 19, 18, 0.45 * (1.0 - y * y)});
+    }
+}
+
+} // namespace
 
 CharacterSelectScene::CharacterSelectScene()
     : SharedSceneHelpers("CHARACTER SELECT", "fade-black", "fade-black")
 {
-    // Button bounds are {x, y, width, height}.
-    add_button("START RUN", {260, 520, 280, 60}, SceneId::Craft);
-    add_button("BACK", {260, 440, 280, 60}, SceneId::Title);
+    int width = 0, height = 0;
+    Graphics::screen_size(width, height);
+    add_button("<", {width / 2 - 151, 369, 42, 40}, std::nullopt, SceneAction::None,
+               [](const SceneContext& context) { cycle_character(context, -1); });
+    add_button(">", {width / 2 + 109, 369, 42, 40}, std::nullopt, SceneAction::None,
+               [](const SceneContext& context) { cycle_character(context, 1); });
+    add_button("BACK", {46, 53, 126, 49}, SceneId::Title);
+    add_button("START RUN", {width - 239, 53, 193, 49}, SceneId::Craft,
+               SceneAction::None, [](const SceneContext& context) {
+                   if (context.game_state) {
+                       context.game_state->start_new_run();
+                   }
+               });
+}
+
+void CharacterSelectScene::enter(const SceneContext& context)
+{
+    SharedSceneHelpers::enter(context);
+    Graphics::reset_camera();
+    static const Mesh cabinet = make_cabinet();
+    static const Mesh left = make_door(true);
+    static const Mesh right = make_door(false);
+    render_list.clear();
+    render_list.submit(cabinet, {WardrobePosition});
+    const Graphics::Transform left_hinge{{-Hinge, WardrobePosition.y, WardrobePosition.z}};
+    left_door = render_list.submit(left, left_hinge);
+    left_door_text.reset();
+    if (context.content) {
+        left_door_text = render_list.submit(door_text_mesh(*context.content, character_index(context)),
+                                           left_hinge);
+    }
+    right_door = render_list.submit(right, {{Hinge, WardrobePosition.y, WardrobePosition.z}});
+    outfit = render_list.submit(outfit_mesh(CharacterId::Keeper), {WardrobePosition});
+}
+
+void CharacterSelectScene::leave()
+{
+    Graphics::reset_camera();
+    SharedSceneHelpers::leave();
 }
 
 void CharacterSelectScene::render()
 {
+    render_wardrobe(1.0);
+}
+
+double CharacterSelectScene::transition_duration(SceneTransitionPhase) const
+{
+    return WardrobeDuration;
+}
+
+void CharacterSelectScene::render_transition(SceneTransitionPhase phase, double progress)
+{
+    const bool entering = phase == SceneTransitionPhase::Entry;
+    const double open = entering ? progress : 1.0 - progress;
+    render_wardrobe(open * open * (3.0 - 2.0 * open));
+    const double fade = entering ? progress / FadeFraction
+                                 : (progress - (1.0 - FadeFraction)) / FadeFraction;
+    draw_transition_overlay(phase, std::clamp(fade, 0.0, 1.0));
+}
+
+void CharacterSelectScene::render_wardrobe(double openness)
+{
     int width = 0, height = 0;
     Graphics::screen_size(width, height);
-    Graphics::draw_ui_rect(0, 0, width, height, {38,58,78, 1.0});
-    Graphics::draw_ui_text(40, height - 75, "CHARACTER SELECT", {240, 245, 255, 1.0}, 5);
-    draw_buttons();
+    draw_background(width, height, openness);
+
+    const double travel = CameraTravel * openness - Graphics::camera_position().z;
+    if (travel != 0.0) {
+        Graphics::move_camera({0.0, 0.0, 1.0}, travel);
+        const Vec3 left_rotation{0.0, DoorSwing * openness, 0.0};
+        render_list.set_rotation(left_door, left_rotation);
+        if (left_door_text) {
+            render_list.set_rotation(*left_door_text, left_rotation);
+        }
+        render_list.set_rotation(right_door, {0.0, -DoorSwing * openness, 0.0});
+    }
+
+    const auto& context = scene_context();
+    if (context.content) {
+        const std::size_t index = character_index(context);
+        render_list.set_mesh(outfit, outfit_mesh(context.content->characters()[index].id));
+        if (left_door_text) {
+            render_list.set_mesh(*left_door_text, door_text_mesh(*context.content, index));
+        }
+    }
+    Graphics::render(render_list);
+
+    draw_centered_text(width / 2, height - 60, scene_title(), Cream, 4);
+    Graphics::draw_ui_rect(width / 2 - 48, height - 75, 96, 2, Gold);
+    Graphics::draw_ui_rect(46, 123, width - 92, 1, {84, 92, 76});
+    if (openness >= 1.0) {
+        draw_buttons();
+    }
+}
+
+void CharacterSelectScene::draw_button(const char* label, const UiRect& bounds, ButtonState state) const
+{
+    const bool arrow = label[0] == '<' || label[0] == '>';
+    const bool primary = label[0] == 'S';
+    const int centre_x = bounds.x + bounds.width / 2;
+    const int centre_y = bounds.y + bounds.height / 2;
+    Colour fill = primary ? Colour{121, 78, 48} : Colour{39, 50, 45};
+    if (state == ButtonState::Hovered) {
+        fill = primary ? Colour{158, 101, 57} : Colour{63, 76, 65};
+    } else if (state == ButtonState::Pressed) {
+        fill = primary ? Colour{99, 60, 37} : Colour{29, 38, 35};
+    }
+    Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, Gold);
+    Graphics::draw_ui_rect(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2, fill);
+    if (arrow) {
+        const int direction = label[0] == '<' ? -1 : 1;
+        for (int row = -8; row <= 8; ++row) {
+            Graphics::draw_ui_rect(centre_x + direction * (4 - std::abs(row)) - 2,
+                                   centre_y + row, 4, 1, Gold);
+        }
+    } else {
+        draw_centered_text(centre_x, centre_y - 10, label, Cream, 3);
+    }
 }
 
 } // namespace Rogu

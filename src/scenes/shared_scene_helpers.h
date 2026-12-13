@@ -33,13 +33,23 @@ public:
 protected:
     using ButtonClick = void (*)(const SceneContext&);
 
+    enum class ButtonState
+    {
+        Idle,
+        Hovered,
+        Pressed
+    };
+
     void add_button(const char* label, UiRect bounds,
                     std::optional<SceneId> destination = std::nullopt,
                     SceneAction action = SceneAction::None,
                     ButtonClick on_click = nullptr);
     void draw_buttons() const;
+    virtual void draw_button(const char* label, const UiRect& bounds, ButtonState state) const;
+    void draw_transition_overlay(SceneTransitionPhase phase, double progress) const;
 
     const char* scene_title() const { return title; }
+    const SceneContext& scene_context() const { return context; }
 
 private:
     enum class TransitionEffect

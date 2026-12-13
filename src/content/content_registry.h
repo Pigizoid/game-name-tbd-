@@ -2,6 +2,7 @@
 
 #include "../game/types.h"
 
+#include <array>
 #include <string>
 #include <unordered_map>
 
@@ -13,14 +14,26 @@ struct ResourceDefinition
     std::string name;
 };
 
+struct CharacterDefinition
+{
+    CharacterId id;
+    const char* name;
+};
+
 class ContentRegistry
 {
 public:
     void add_resource(ResourceDefinition definition);
     const ResourceDefinition* find_resource(ResourceId id) const;
+    const std::array<CharacterDefinition, 3>& characters() const { return character_definitions; }
 
 private:
     std::unordered_map<ResourceId, ResourceDefinition> resources;
+    inline static constexpr std::array<CharacterDefinition, 3> character_definitions{{
+        {CharacterId::Keeper, "Keeper"},
+        {CharacterId::Tinker, "Tinker"},
+        {CharacterId::Scout, "Scout"}
+    }};
 };
 
 } // namespace Rogu

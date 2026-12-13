@@ -4957,7 +4957,8 @@ namespace Graphics {
         }
         if (items[instance].mesh != &mesh) {
             items[instance].mesh = &mesh;
-            ++items[instance].revision;
+            // A different mesh can change the scene's triangle layout.
+            ++revision;
         }
         return true;
     }
@@ -5139,9 +5140,10 @@ namespace Graphics {
         }
     }
 
-    void draw_ui_text(int x, int y, const char* text, Colour colour, int scale)
+    template <typename DrawPixel>
+    static void visit_text_pixels(const char* text, DrawPixel draw_pixel)
     {
-        if (text == nullptr || scale <= 0) {
+        if (text == nullptr) {
             return;
         }
 
@@ -5221,13 +5223,44 @@ namespace Graphics {
             for (int row = 0; row < 7; ++row) {
                 for (int column = 0; column < 5; ++column) {
                     if (glyphs[glyph_index][row][column] == '1') {
-                        render_2d_RECT(x + character_index * 6 * scale + column * scale,
-                                       y + (6 - row) * scale, scale, scale,
-                                       std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+                        draw_pixel(character_index * 6 + column, row);
                     }
                 }
             }
         }
+    }
+
+    void draw_ui_text(int x, int y, const char* text, Colour colour, int scale)
+    {
+        if (scale <= 0) {
+            return;
+        }
+        visit_text_pixels(text, [&](int column, int row) {
+            render_2d_RECT(x + column * scale, y + (6 - row) * scale, scale, scale,
+                           std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+        });
+    }
+
+    void draw_texture_text(Texture& texture, int x, int y, const char* text, Colour colour, int scale)
+    {
+        if (scale <= 0 || texture.width <= 0 || texture.height <= 0 ||
+            texture.rgba8.size() != static_cast<size_t>(texture.width) * texture.height) {
+            return;
+        }
+        const uint32_t r = std::clamp(colour.r, 0, 255);
+        const uint32_t g = std::clamp(colour.g, 0, 255);
+        const uint32_t b = std::clamp(colour.b, 0, 255);
+        const uint32_t a = static_cast<uint32_t>(std::clamp(colour.a, 0.0, 1.0) * 255.0 + 0.5);
+        const uint32_t packed = (r << 24) | (g << 16) | (b << 8) | a;
+        visit_text_pixels(text, [&](int column, int row) {
+            const int left = x + column * scale;
+            const int top = y + row * scale;
+            for (int py = std::max(0, top); py < std::min(texture.height, top + scale); ++py) {
+                for (int px = std::max(0, left); px < std::min(texture.width, left + scale); ++px) {
+                    texture.rgba8[static_cast<size_t>(py) * texture.width + px] = packed;
+                }
+            }
+        });
     }
 
     Vec3 camera_position()

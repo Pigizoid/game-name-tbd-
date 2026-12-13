@@ -22,6 +22,7 @@ struct GameState
 {
     GamePhase phase = GamePhase::Boot;
     int area = 0;
+    CharacterId selected_character = CharacterId::Keeper;
     std::vector<PetState> player_pets;
     ActivationQueue activations;
     std::vector<std::string> combat_log;

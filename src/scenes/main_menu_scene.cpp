@@ -90,12 +90,7 @@ void draw_shadow(const UiRect& bounds)
 MainMenuScene::MainMenuScene()
     : SharedSceneHelpers("MAIN MENU", "fade-black", "fade-black"), layout(make_layout())
 {
-    add_button("PLAY", layout.play, SceneId::CharacterSelect,
-               SceneAction::None, [](const SceneContext& context) {
-                   if (context.game_state != nullptr) {
-                       context.game_state->start_new_run();
-                   }
-               });
+    add_button("PLAY", layout.play, SceneId::CharacterSelect);
     add_button("UNLOCKS", layout.unlocks, SceneId::Unlocks);
     add_button("SETTINGS", layout.settings);
     add_button("QUIT", layout.quit, std::nullopt, SceneAction::QuitRequested);

@@ -12,6 +12,14 @@ using ResourceId = std::uint32_t;
 using PetId = std::uint32_t;
 using TileId = std::uint32_t;
 
+// Keep these IDs stable for future save data.
+enum class CharacterId : std::uint32_t
+{
+    Keeper = 1,
+    Tinker = 2,
+    Scout = 3
+};
+
 struct GridPosition
 {
     int x = 0;

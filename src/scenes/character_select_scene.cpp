@@ -17,9 +17,21 @@ using Graphics::Mesh;
 using Graphics::Vec3;
 
 constexpr Vec3 WardrobePosition{0.0, 0.24, 9.2};
+constexpr double CabinetFloor = -2.10;
 constexpr double Hinge = 1.82;
 constexpr double DoorSwing = 2;
 constexpr double CameraTravel = 2.0;
+constexpr double DoorCameraOffset = 1.5;
+constexpr double DoorCameraPullback = -0.5;
+constexpr double DoorAimOffset = 0.38;
+constexpr double DoorFocusSpeed = 5.0;
+constexpr double ArrowFadeRange = 0.80;
+constexpr double ArrowClickOpacity = 0.65;
+constexpr double OutfitDuration = 0.40;
+constexpr double OutfitSlide = 2.65;
+constexpr double OutfitSway = 0.11;
+constexpr double HangerPivot = 1.31;
+constexpr double FullTurn = 6.283185307179586;
 constexpr double WardrobeDuration = 0.85;
 constexpr double FadeFraction = 0.25 / WardrobeDuration;
 constexpr Colour Cream{247, 227, 185};
@@ -83,12 +95,21 @@ Mesh make_cabinet()
     add_box(mesh, {-1.72, -1.77, 0.05}, {1.72, -1.65, 0.92}, {115, 69, 46});
     add_box(mesh, {-1.99, -1.97, -0.07}, {1.99, -1.77, 1.19}, Wood);
     add_box(mesh, {-2.02, -1.88, -0.13}, {2.02, -1.80, 1.20}, Trim);
-    add_box(mesh, {-1.81, -2.10, 0.02}, {-1.53, -1.96, 0.35}, Wood);
-    add_box(mesh, {1.53, -2.10, 0.02}, {1.81, -1.96, 0.35}, Wood);
+    add_box(mesh, {-1.81, CabinetFloor, 0.02}, {-1.53, -1.96, 0.35}, Wood);
+    add_box(mesh, {1.53, CabinetFloor, 0.02}, {1.81, -1.96, 0.35}, Wood);
     add_box(mesh, {-1.95, 1.78, 0.04}, {1.95, 2.01, 1.13}, Wood);
     add_box(mesh, {-2.04, 1.94, -0.09}, {2.04, 2.10, 1.19}, Trim);
     add_box(mesh, {-2.08, 2.07, -0.14}, {2.08, 2.14, 1.23}, Wood);
     add_box(mesh, {-1.72, 1.25, 0.43}, {1.72, 1.32, 0.52}, {153, 113, 70});
+    return mesh;
+}
+
+Mesh make_wardrobe_shadow()
+{
+    Mesh mesh;
+    constexpr double floor = CabinetFloor - 0.01;
+    add_quad(mesh, {{{-2.36, floor, -0.58}, {-2.36, floor, 1.52},
+                     {2.36, floor, 1.52}, {2.36, floor, -0.58}}}, {0, 0, 0, 0.42});
     return mesh;
 }
 
@@ -306,25 +327,100 @@ void cycle_character(const SceneContext& context, int step)
     }
 }
 
+UiRect arrow_bounds(int width, int direction)
+{
+    return {width / 2 + 130 * direction - 21, 369, 42, 40};
+}
+
+bool pointer_over_arrow(int width, const SceneInput& input)
+{
+    for (const int direction : {-1, 1}) {
+        const auto arrow = arrow_bounds(width, direction);
+        if (input.mouse_x >= arrow.x && input.mouse_x < arrow.x + arrow.width &&
+            input.mouse_y >= arrow.y && input.mouse_y < arrow.y + arrow.height) {
+            return true;
+        }
+    }
+    return false;
+}
+
+double arrow_opacity(double focus)
+{
+    const double visible = 1.0 - std::clamp(std::abs(focus) / ArrowFadeRange, 0.0, 1.0);
+    return visible * visible * (3.0 - 2.0 * visible);
+}
+
+Graphics::Transform door_transform(int side, double openness)
+{
+    return {{side * Hinge, WardrobePosition.y, WardrobePosition.z},
+            {0.0, -side * DoorSwing * openness, 0.0}};
+}
+
+bool over_door(Vec3 camera, Vec3 ray, int side)
+{
+    const auto pose = door_transform(side, 1.0);
+    const double sine = std::sin(pose.rotation.y);
+    const double cosine = std::cos(pose.rotation.y);
+    const double facing = ray.x * sine + ray.z * cosine;
+    if (std::abs(facing) < 0.0001) {
+        return false;
+    }
+    const double distance = ((pose.position.x - camera.x) * sine +
+                             (pose.position.z - camera.z) * cosine + DoorPanelSurface) / facing;
+    const double x = camera.x + distance * ray.x - pose.position.x;
+    const double y = camera.y + distance * ray.y - pose.position.y;
+    const double z = camera.z + distance * ray.z - pose.position.z;
+    const double across = -side * (x * cosine - z * sine);
+    return distance > 0.0 && across >= 0.02 && across <= 1.80 && y >= -1.73 && y <= 1.77;
+}
+
+int door_under_cursor(const SceneInput& input, int width, int height, int previous)
+{
+    if (input.mouse_x < 0 || input.mouse_x >= width || input.mouse_y < 0 || input.mouse_y >= height) {
+        return 0;
+    }
+    const auto camera = Graphics::camera_position();
+    const auto ray = Graphics::camera_ray_direction(input.mouse_x, height - 1 - input.mouse_y);
+    const double yaw = Graphics::camera_rotation().y;
+    const double sine = std::sin(yaw);
+    const double cosine = std::cos(yaw);
+    const Vec3 neutral_ray{ray.x * cosine - ray.z * sine, ray.y, ray.x * sine + ray.z * cosine};
+    const auto hits = [&](int side) {
+        return over_door(camera, ray, side) || over_door({0.0, 0.0, CameraTravel}, neutral_ray, side);
+    };
+    // Keep the neutral hover area while the camera shifts the panel on screen.
+    if (previous && hits(previous)) {
+        return previous;
+    }
+    for (const int side : {-1, 1}) {
+        if (hits(side)) {
+            return side;
+        }
+    }
+    return 0;
+}
+
+Graphics::Transform hanger_transform(double slide, double sway)
+{
+    const double at_rail_end = std::clamp((std::abs(slide) - 1.30) / (OutfitSlide - 1.30), 0.0, 1.0);
+    const double scale = 1.0 - 0.38 * at_rail_end;
+    const Vec3 position{slide + HangerPivot * scale * std::sin(sway),
+                        WardrobePosition.y + HangerPivot * (1.0 - scale * std::cos(sway)),
+                        WardrobePosition.z + 0.40 * at_rail_end};
+    return {position, {0.0, 0.0, sway}, {scale, scale, scale}};
+}
+
 void draw_centered_text(int x, int y, const char* text, Colour colour, int scale)
 {
     const int width = text_width(text, scale);
     Graphics::draw_ui_text(x - width / 2, y, text, colour, scale);
 }
 
-void draw_background(int width, int height, double openness)
+void draw_background(int width, int height)
 {
     for (int y = 0; y < height; ++y) {
         const int light = 11 - 11 * std::abs(y - height / 2) / (height / 2);
         Graphics::draw_ui_rect(0, y, width, 1, {24 + light, 34 + light, 33 + light});
-    }
-    const int shadow_y = 252 - static_cast<int>(41 * openness);
-    const double shadow_radius = 207.0 + 58.0 * openness;
-    for (int row = -22; row <= 22; ++row) {
-        const double y = row / 22.0;
-        const int radius = static_cast<int>(shadow_radius * std::sqrt(1.0 - y * y));
-        Graphics::draw_ui_rect(width / 2 - radius, shadow_y + row, radius * 2, 1,
-                               {12, 19, 18, 0.45 * (1.0 - y * y)});
     }
 }
 
@@ -335,9 +431,9 @@ CharacterSelectScene::CharacterSelectScene()
 {
     int width = 0, height = 0;
     Graphics::screen_size(width, height);
-    add_button("<", {width / 2 - 151, 369, 42, 40}, std::nullopt, SceneAction::None,
+    add_button("<", arrow_bounds(width, -1), std::nullopt, SceneAction::None,
                [](const SceneContext& context) { cycle_character(context, -1); });
-    add_button(">", {width / 2 + 109, 369, 42, 40}, std::nullopt, SceneAction::None,
+    add_button(">", arrow_bounds(width, 1), std::nullopt, SceneAction::None,
                [](const SceneContext& context) { cycle_character(context, 1); });
     add_button("BACK", {46, 53, 126, 49}, SceneId::Title);
     add_button("START RUN", {width - 239, 53, 193, 49}, SceneId::Craft,
@@ -352,12 +448,20 @@ void CharacterSelectScene::enter(const SceneContext& context)
 {
     SharedSceneHelpers::enter(context);
     Graphics::reset_camera();
-    static const Mesh cabinet = make_cabinet();
+    displayed_outfit = context.content ? character_index(context) : 0;
+    incoming_outfit = displayed_outfit;
+    outfit_progress = 1.0;
+    hovered_door = 0;
+    door_focus = 0.0;
+    rendered_openness = rendered_outfit_progress = -1.0;
+    static const Mesh cabinet_mesh = make_cabinet();
+    static const Mesh shadow = make_wardrobe_shadow();
     static const Mesh left = make_door(true);
     static const Mesh right = make_door(false);
     static const Mesh preview = make_starter_preview();
     render_list.clear();
-    render_list.submit(cabinet, {WardrobePosition});
+    render_list.submit(shadow, {WardrobePosition});
+    render_list.submit(cabinet_mesh, {WardrobePosition});
     const Graphics::Transform left_hinge{{-Hinge, WardrobePosition.y, WardrobePosition.z}};
     left_door = render_list.submit(left, left_hinge);
     left_door_text.reset();
@@ -369,12 +473,57 @@ void CharacterSelectScene::enter(const SceneContext& context)
     right_door = render_list.submit(right, right_hinge);
     right_door_preview = render_list.submit(preview, right_hinge);
     outfit = render_list.submit(outfit_mesh(CharacterId::Keeper), {WardrobePosition});
+    departing_outfit = render_list.submit(outfit_mesh(CharacterId::Keeper), {{50.0, 0.0, 9.2}});
 }
 
 void CharacterSelectScene::leave()
 {
     Graphics::reset_camera();
     SharedSceneHelpers::leave();
+}
+
+SceneOutput CharacterSelectScene::update(const SceneInput& input)
+{
+    int width = 0, height = 0;
+    Graphics::screen_size(width, height);
+    const bool over_arrow = pointer_over_arrow(width, input);
+    hovered_door = over_arrow && arrow_opacity(door_focus) >= ArrowClickOpacity
+        ? 0 : door_under_cursor(input, width, height, hovered_door);
+    const double remaining_focus = hovered_door - door_focus;
+    const double focus_step = DoorFocusSpeed * input.delta_time;
+    door_focus += std::clamp(remaining_focus, -focus_step, focus_step);
+
+    const auto& context = scene_context();
+    const auto previous = context.content ? character_index(context) : 0;
+    auto button_input = input;
+    if (over_arrow && arrow_opacity(door_focus) < ArrowClickOpacity) {
+        button_input.mouse_x = -1;
+    }
+    const auto output = SharedSceneHelpers::update(button_input);
+    if (context.content) {
+        const auto selected = character_index(context);
+        if (output.next_scene) {
+            displayed_outfit = incoming_outfit = selected;
+            outfit_progress = 1.0;
+            rendered_outfit_progress = -1.0;
+            return output;
+        }
+        if (selected != previous) {
+            requested_direction = selected == (previous + 1) % context.content->characters().size() ? 1 : -1;
+        }
+        if (outfit_progress < 1.0) {
+            outfit_progress = std::min(1.0, outfit_progress + input.delta_time / OutfitDuration);
+            if (outfit_progress == 1.0) {
+                displayed_outfit = incoming_outfit;
+            }
+        }
+        if (outfit_progress == 1.0 && selected != displayed_outfit) {
+            incoming_outfit = selected;
+            outfit_direction = requested_direction;
+            outfit_progress = 0.0;
+        }
+    }
+    return output;
 }
 
 void CharacterSelectScene::render()
@@ -401,28 +550,54 @@ void CharacterSelectScene::render_wardrobe(double openness)
 {
     int width = 0, height = 0;
     Graphics::screen_size(width, height);
-    draw_background(width, height, openness);
+    const double focus = door_focus * openness;
+    draw_background(width, height);
 
-    const double travel = CameraTravel * openness - Graphics::camera_position().z;
-    if (travel != 0.0) {
-        Graphics::move_camera({0.0, 0.0, 1.0}, travel);
-        const Vec3 left_rotation{0.0, DoorSwing * openness, 0.0};
-        render_list.set_rotation(left_door, left_rotation);
+    if (openness != rendered_openness || focus != rendered_focus) {
+        const double camera_x = -DoorCameraOffset * focus;
+        const double camera_z = CameraTravel * openness - DoorCameraPullback * std::abs(focus);
+        const double yaw = std::atan2(DoorAimOffset * focus - camera_x, WardrobePosition.z - camera_z);
+        Graphics::reset_camera();
+        Graphics::move_camera({camera_x, 0.0, camera_z}, 1.0);
+        Graphics::rotate_camera({0.0, yaw, 0.0});
+        rendered_focus = focus;
+    }
+    if (openness != rendered_openness) {
+        const auto left = door_transform(-1, openness);
+        render_list.set_transform(left_door, left);
         if (left_door_text) {
-            render_list.set_rotation(*left_door_text, left_rotation);
+            render_list.set_transform(*left_door_text, left);
         }
-        const Vec3 right_rotation{0.0, -DoorSwing * openness, 0.0};
-        render_list.set_rotation(right_door, right_rotation);
-        render_list.set_rotation(right_door_preview, right_rotation);
+        const auto right = door_transform(1, openness);
+        render_list.set_transform(right_door, right);
+        render_list.set_transform(right_door_preview, right);
+        rendered_openness = openness;
     }
 
     const auto& context = scene_context();
     if (context.content) {
-        const std::size_t index = character_index(context);
-        render_list.set_mesh(outfit, outfit_mesh(context.content->characters()[index].id));
-        if (left_door_text) {
-            render_list.set_mesh(*left_door_text, door_text_mesh(*context.content, index));
+        const auto& characters = context.content->characters();
+        render_list.set_mesh(outfit, outfit_mesh(characters[incoming_outfit].id));
+        if (outfit_progress < 1.0) {
+            render_list.set_mesh(departing_outfit, outfit_mesh(characters[displayed_outfit].id));
         }
+        if (left_door_text) {
+            const auto name = outfit_progress < 0.5 ? displayed_outfit : incoming_outfit;
+            render_list.set_mesh(*left_door_text, door_text_mesh(*context.content, name));
+        }
+    }
+    if (outfit_progress < 1.0 || rendered_outfit_progress != outfit_progress) {
+        const double t = outfit_progress;
+        const double slide = OutfitSlide * outfit_direction;
+        const double eased = t * t * (3.0 - 2.0 * t);
+        const double sway = OutfitSway * outfit_direction * std::sin(FullTurn * t) * (1.0 - t);
+        render_list.set_transform(outfit, hanger_transform(slide * (1.0 - eased), sway));
+        if (t < 1.0) {
+            render_list.set_transform(departing_outfit, hanger_transform(-slide * eased, sway));
+        } else {
+            render_list.set_position(departing_outfit, {50.0, 0.0, 9.2});
+        }
+        rendered_outfit_progress = t;
     }
     Graphics::render(render_list);
 
@@ -437,6 +612,10 @@ void CharacterSelectScene::render_wardrobe(double openness)
 void CharacterSelectScene::draw_button(const char* label, const UiRect& bounds, ButtonState state) const
 {
     const bool arrow = label[0] == '<' || label[0] == '>';
+    const double opacity = arrow ? arrow_opacity(door_focus) : 1.0;
+    if (opacity == 0.0) {
+        return;
+    }
     const bool primary = label[0] == 'S';
     const int centre_x = bounds.x + bounds.width / 2;
     const int centre_y = bounds.y + bounds.height / 2;
@@ -446,13 +625,18 @@ void CharacterSelectScene::draw_button(const char* label, const UiRect& bounds, 
     } else if (state == ButtonState::Pressed) {
         fill = primary ? Colour{99, 60, 37} : Colour{29, 38, 35};
     }
-    Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, Gold);
+    Colour edge = Gold;
+    edge.a = fill.a = opacity;
+    Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, 1, edge);
+    Graphics::draw_ui_rect(bounds.x, bounds.y + bounds.height - 1, bounds.width, 1, edge);
+    Graphics::draw_ui_rect(bounds.x, bounds.y + 1, 1, bounds.height - 2, edge);
+    Graphics::draw_ui_rect(bounds.x + bounds.width - 1, bounds.y + 1, 1, bounds.height - 2, edge);
     Graphics::draw_ui_rect(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2, fill);
     if (arrow) {
         const int direction = label[0] == '<' ? -1 : 1;
         for (int row = -8; row <= 8; ++row) {
             Graphics::draw_ui_rect(centre_x + direction * (4 - std::abs(row)) - 2,
-                                   centre_y + row, 4, 1, Gold);
+                                   centre_y + row, 4, 1, edge);
         }
     } else {
         draw_centered_text(centre_x, centre_y - 10, label, Cream, 3);

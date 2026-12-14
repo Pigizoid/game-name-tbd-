@@ -52,7 +52,7 @@ struct GameState
     GamePhase phase = GamePhase::Boot;
     int area = 0;
     CharacterId selected_character = CharacterId::Keeper;
-    std::vector<PetState> player_pets;
+    std::vector<std::optional<PetState>> player_pets;
     std::vector<PetState> reserve_pets;
     static constexpr std::size_t StartingTeamCapacity = 3;
     std::size_t team_capacity = StartingTeamCapacity;
@@ -67,6 +67,8 @@ struct GameState
     std::optional<ResourceDrop> preview_drop(const ResourceLocation& source, SocketAddress target) const;
     void drop_resource(const ResourceLocation& source, SocketAddress target);
     void return_resource(SocketAddress source);
+    const PetState* pet_at(std::size_t slot) const;
+    std::size_t active_pet_count() const;
     void place_pet(PetLocation source, std::size_t slot);
     void return_pet(std::size_t index);
     std::optional<TrinketId> trinket_at(TrinketLocation location) const;
@@ -77,6 +79,7 @@ struct GameState
     void resolve_pending_activations();
 
 private:
+    void remove_trailing_team_gaps();
     const Tile* tile_at(SocketAddress address) const;
     Tile* tile_at(SocketAddress address);
 };

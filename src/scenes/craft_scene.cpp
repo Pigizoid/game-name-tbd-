@@ -237,10 +237,11 @@ struct BoardHit
 
 BoardHit hit_board(const GameState& state, std::size_t pet, int x, int y)
 {
-    if (pet >= state.player_pets.size()) {
+    const auto* team_pet = state.pet_at(pet);
+    if (!team_pet) {
         return {};
     }
-    const PetGrid& grid = state.player_pets[pet].grid;
+    const PetGrid& grid = team_pet->grid;
     if (grid.width <= 0 || grid.height <= 0) {
         return {};
     }
@@ -466,7 +467,8 @@ void draw_team(const ContentRegistry* content, const GameState& state,
                const PetLocation* pet, const TrinketLocation* trinket)
 {
     const auto size = team_slots(state);
-    const std::string count = std::to_string(state.player_pets.size()) + " OF " +
+    const auto active = state.active_pet_count();
+    const std::string count = std::to_string(active) + " OF " +
                               std::to_string(state.team_capacity) + " SLOTS";
     Graphics::draw_ui_text(301, 623, "TEAM", Cream, 3);
     Graphics::draw_ui_text(301, 598, count.c_str(), Muted, 2);
@@ -476,30 +478,28 @@ void draw_team(const ContentRegistry* content, const GameState& state,
             continue;
         }
         const auto bounds = team_card(size, index);
-        const bool occupied = index < state.player_pets.size();
+        const auto* team_pet = state.pet_at(index);
         const bool holding = pet && !pet->in_reserve && pet->index == index;
-        const bool replace_pet = pet && pet->in_reserve && occupied &&
-                                 state.player_pets.size() >= state.team_capacity;
-        const bool replace_trinket = trinket && occupied && state.player_pets[index].trinket &&
+        const bool replace_pet = pet && pet->in_reserve && team_pet && active >= state.team_capacity;
+        const bool replace_trinket = trinket && team_pet && team_pet->trinket &&
                                      (!trinket->equipped || trinket->index != index);
         const Colour edge = hover == index ? (replace_pet || replace_trinket ? Replace : Gold) : Border;
-        frame(bounds, edge, occupied ? Colour{32, 42, 38} : Colour{49, 57, 52});
+        frame(bounds, edge, team_pet ? Colour{32, 42, 38} : Colour{49, 57, 52});
         const int x = bounds.x + bounds.width / 2;
-        if (!occupied || holding) {
+        if (!team_pet || holding) {
             if (bounds.width >= 40 && bounds.height >= 30) {
                 centered_text(x, bounds.y + bounds.height / 2, "OPEN", Muted, 1);
             }
             continue;
         }
-        const auto& team_pet = state.player_pets[index];
         if (bounds.width >= 68 && bounds.height >= 38) {
-            centered_text(x, bounds.y + bounds.height - 20, pet_name(team_pet).c_str(), Cream, 1);
+            centered_text(x, bounds.y + bounds.height - 20, pet_name(*team_pet).c_str(), Cream, 1);
         }
-        draw_tiles(content, team_pet, card_board(bounds));
+        draw_tiles(content, *team_pet, card_board(bounds));
         const auto gear = card_trinket(bounds);
         if (gear.width >= 14) {
             frame(gear, Border, {24, 32, 29});
-            if (team_pet.trinket && (!trinket || !trinket->equipped || trinket->index != index)) {
+            if (team_pet->trinket && (!trinket || !trinket->equipped || trinket->index != index)) {
                 draw_trinket(gear.x + gear.width / 2, gear.y + gear.height / 2, 1);
             }
         }
@@ -544,7 +544,7 @@ SceneOutput CraftScene::update(const SceneInput& input)
 
     const auto board = focused_pet ? hit_board(*state, *focused_pet, mouse_x, mouse_y) : BoardHit{};
     const auto field = focused_pet ? std::nullopt : team_at(*state, mouse_x, mouse_y);
-    const bool field_pet = field && *field < state->player_pets.size();
+    const bool field_pet = field && state->pet_at(*field);
     const auto tab = tab_at(mouse_x, mouse_y);
     const bool cancel = input.key_down(SceneKey::Escape);
     if (focused_pet && !held_item &&
@@ -675,7 +675,8 @@ void CraftScene::render()
         const auto last = last_page(count);
         const auto page = std::min(inventory_page, last);
         const auto hovered = inventory_at(count, page, mouse_x, mouse_y);
-        const bool editing = focused_pet && *focused_pet < state.player_pets.size();
+        const auto* selected = focused_pet ? state.pet_at(*focused_pet) : nullptr;
+        const bool editing = selected != nullptr;
         const bool settled = editing && opening_pet && zoom == 1.0;
         const auto board = settled ? hit_board(state, *focused_pet, mouse_x, mouse_y) : BoardHit{};
         const auto field = editing ? std::nullopt : team_at(state, mouse_x, mouse_y);
@@ -723,12 +724,11 @@ void CraftScene::render()
             draw_team(context.content, state, field, focused_pet, pet, trinket);
         }
         if (editing) {
-            const auto& selected = state.player_pets[*focused_pet];
             const auto from = card_board(team_card(team_slots(state), *focused_pet));
-            draw_tiles(context.content, selected, zoom_rect(from, BoardArea, zoom), board.socket, origin, drop);
+            draw_tiles(context.content, *selected, zoom_rect(from, BoardArea, zoom), board.socket, origin, drop);
             if (settled) {
                 const bool holding = trinket && trinket->equipped && trinket->index == *focused_pet;
-                draw_pet_header(selected, contains(PetTrinket, mouse_x, mouse_y), holding);
+                draw_pet_header(*selected, contains(PetTrinket, mouse_x, mouse_y), holding);
                 frame(ClosePet, contains(ClosePet, mouse_x, mouse_y) ? Gold : Border, {28, 38, 34});
                 centered_text(721, 629, "X", Cream, 2);
             }
@@ -747,7 +747,7 @@ void CraftScene::render()
             gear = state.trinket_at({*hovered, false});
         } else if (!gear && settled && contains(PetTrinket, mouse_x, mouse_y)) {
             gear = state.trinket_at({*focused_pet, true});
-        } else if (!gear && field && *field < state.player_pets.size() &&
+        } else if (!gear && field && state.pet_at(*field) &&
                    contains(card_trinket(team_card(team_slots(state), *field)), mouse_x, mouse_y)) {
             gear = state.trinket_at({*field, true});
         }
@@ -789,9 +789,12 @@ void CraftScene::render()
             }
             draw_symbol(context.content, *active, mouse_x + 22, mouse_y + 22, 3);
         } else if (pet) {
-            const auto& pets = pet->in_reserve ? state.reserve_pets : state.player_pets;
-            if (pet->index < pets.size()) {
-                draw_tiles(context.content, pets[pet->index], {mouse_x + 10, mouse_y + 10, 55, 55});
+            const auto* preview = state.pet_at(pet->index);
+            if (pet->in_reserve) {
+                preview = pet->index < state.reserve_pets.size() ? &state.reserve_pets[pet->index] : nullptr;
+            }
+            if (preview) {
+                draw_tiles(context.content, *preview, {mouse_x + 10, mouse_y + 10, 55, 55});
             }
         } else if (trinket) {
             draw_trinket(mouse_x + 17, mouse_y + 18, 3);

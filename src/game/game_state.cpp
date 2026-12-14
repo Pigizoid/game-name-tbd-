@@ -32,10 +32,11 @@ void GameState::start_new_run()
 
 const Tile* GameState::tile_at(SocketAddress address) const
 {
-    if (address.pet >= player_pets.size() || address.socket >= TileSockets{}.size()) {
+    const auto* pet = pet_at(address.pet);
+    if (!pet || address.socket >= TileSockets{}.size()) {
         return nullptr;
     }
-    const PetGrid& grid = player_pets[address.pet].grid;
+    const PetGrid& grid = pet->grid;
     if (!grid.contains(address.cell)) {
         return nullptr;
     }
@@ -118,49 +119,96 @@ void GameState::return_resource(SocketAddress source)
     }
 }
 
+const PetState* GameState::pet_at(std::size_t slot) const
+{
+    return slot < player_pets.size() && player_pets[slot] ? &*player_pets[slot] : nullptr;
+}
+
+std::size_t GameState::active_pet_count() const
+{
+    return std::count_if(player_pets.begin(), player_pets.end(),
+                         [](const auto& pet) { return pet.has_value(); });
+}
+
+void GameState::remove_trailing_team_gaps()
+{
+    while (!player_pets.empty() && !player_pets.back()) {
+        player_pets.pop_back();
+    }
+}
+
 void GameState::place_pet(PetLocation source, std::size_t slot)
 {
-    const auto size = player_pets.size();
-    if (slot >= std::max(size, team_capacity)) {
+    const auto slots = std::max(player_pets.size(), team_capacity);
+    if (slot >= slots) {
         return;
     }
     if (source.in_reserve) {
         if (source.index >= reserve_pets.size()) {
             return;
         }
-        if (size >= team_capacity) {
-            std::swap(player_pets[slot], reserve_pets[source.index]);
-        } else {
-            player_pets.insert(player_pets.begin() + std::min(slot, size),
-                               std::move(reserve_pets[source.index]));
-            reserve_pets.erase(reserve_pets.begin() + source.index);
+        if (active_pet_count() >= team_capacity) {
+            if (pet_at(slot)) {
+                std::swap(*player_pets[slot], reserve_pets[source.index]);
+            }
+            return;
         }
+
+        auto gap = slot;
+        while (gap < slots && pet_at(gap)) {
+            ++gap;
+        }
+        if (gap == slots) {
+            gap = slot;
+            while (pet_at(gap)) {
+                --gap;
+            }
+        }
+        player_pets.resize(std::max(player_pets.size(), std::max(gap, slot) + 1));
+        while (gap != slot) {
+            const auto neighbor = gap < slot ? gap + 1 : gap - 1;
+            player_pets[gap] = std::move(player_pets[neighbor]);
+            gap = neighbor;
+        }
+        player_pets[slot] = std::move(reserve_pets[source.index]);
+        reserve_pets.erase(reserve_pets.begin() + source.index);
         return;
     }
-    if (source.index >= size) {
+    if (!pet_at(source.index) || source.index == slot) {
         return;
     }
-    const auto target = std::min(slot, size - 1);
-    const auto first = player_pets.begin();
-    if (source.index < target) {
-        std::rotate(first + source.index, first + source.index + 1, first + target + 1);
-    } else if (source.index > target) {
-        std::rotate(first + target, first + source.index, first + source.index + 1);
+    if (!pet_at(slot)) {
+        player_pets.resize(std::max(player_pets.size(), slot + 1));
+        std::swap(player_pets[source.index], player_pets[slot]);
+        remove_trailing_team_gaps();
+        return;
+    }
+    // Reorder the occupied slots while keeping gaps open.
+    const bool forward = source.index < slot;
+    auto previous = source.index;
+    for (auto next = source.index; next != slot;) {
+        next = forward ? next + 1 : next - 1;
+        if (pet_at(next)) {
+            std::swap(player_pets[previous], player_pets[next]);
+            previous = next;
+        }
     }
 }
 
 void GameState::return_pet(std::size_t index)
 {
-    if (index < player_pets.size()) {
-        reserve_pets.push_back(std::move(player_pets[index]));
-        player_pets.erase(player_pets.begin() + index);
+    if (pet_at(index)) {
+        reserve_pets.push_back(std::move(*player_pets[index]));
+        player_pets[index].reset();
+        remove_trailing_team_gaps();
     }
 }
 
 std::optional<TrinketId> GameState::trinket_at(TrinketLocation location) const
 {
     if (location.equipped) {
-        return location.index < player_pets.size() ? player_pets[location.index].trinket : std::nullopt;
+        const auto* pet = pet_at(location.index);
+        return pet ? pet->trinket : std::nullopt;
     }
     return location.index < trinkets.size() ? std::optional<TrinketId>{trinkets[location.index]} : std::nullopt;
 }
@@ -168,15 +216,15 @@ std::optional<TrinketId> GameState::trinket_at(TrinketLocation location) const
 void GameState::equip_trinket(TrinketLocation source, std::size_t pet)
 {
     const auto trinket = trinket_at(source);
-    if (!trinket || pet >= player_pets.size() || (source.equipped && source.index == pet)) {
+    if (!trinket || !pet_at(pet) || (source.equipped && source.index == pet)) {
         return;
     }
-    auto& target = player_pets[pet].trinket;
+    auto& target = player_pets[pet]->trinket;
     if (target) {
         trinkets.push_back(*target);
     }
     if (source.equipped) {
-        player_pets[source.index].trinket.reset();
+        player_pets[source.index]->trinket.reset();
     } else {
         trinkets.erase(trinkets.begin() + source.index);
     }
@@ -187,7 +235,7 @@ void GameState::return_trinket(std::size_t pet)
 {
     if (const auto trinket = trinket_at({pet, true})) {
         trinkets.push_back(*trinket);
-        player_pets[pet].trinket.reset();
+        player_pets[pet]->trinket.reset();
     }
 }
 

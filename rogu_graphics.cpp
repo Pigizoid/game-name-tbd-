@@ -5156,7 +5156,7 @@ namespace Graphics {
 
         // Small built-in 5x7 font for prototype UI labels. This keeps title
         // screen text in the framebuffer and avoids coupling game UI to GDI.
-        static const char* glyphs[42][7] = {
+        static const char* glyphs[44][7] = {
             {"01110", "10001", "10001", "11111", "10001", "10001", "10001"}, // A
             {"11110", "10001", "10001", "11110", "10001", "10001", "11110"}, // B
             {"01111", "10000", "10000", "10000", "10000", "10000", "01111"}, // C
@@ -5198,7 +5198,9 @@ namespace Graphics {
             {"00000", "00100", "01000", "10000", "01000", "00100", "00000"}, // (
             {"00000", "00100", "00010", "00001", "00010", "00100", "00000"}, // )
             {"00000", "00000", "00000", "00000", "00000", "00100", "00100"}, // ,
-            {"00000", "00000", "00000", "01110", "00000", "00000", "00000"}  // -
+            {"00000", "00000", "00000", "01110", "00000", "00000", "00000"}, // -
+            {"00000", "00100", "00100", "11111", "00100", "00100", "00000"}, // +
+            {"00001", "00001", "00010", "00100", "01000", "10000", "10000"}  // /
         };
 
         for (int character_index = 0; text[character_index] != '\0'; ++character_index) {
@@ -5223,8 +5225,12 @@ namespace Graphics {
                 glyph_index = 40;
             } else if (character == '-') {
                 glyph_index = 41;
+            } else if (character == '+') {
+                glyph_index = 42;
+            } else if (character == '/') {
+                glyph_index = 43;
             }
-            if (glyph_index < 0 || glyph_index >= 42) {
+            if (glyph_index < 0) {
                 continue;
             }
             for (int row = 0; row < 7; ++row) {
@@ -5243,8 +5249,7 @@ namespace Graphics {
             return;
         }
         visit_text_pixels(text, [&](int column, int row) {
-            render_2d_RECT(x + column * scale, y + (6 - row) * scale, scale, scale,
-                           std::tuple<int, int, int>(colour.r, colour.g, colour.b));
+            draw_ui_rect(x + column * scale, y + (6 - row) * scale, scale, scale, colour);
         });
     }
 

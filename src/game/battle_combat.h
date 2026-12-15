@@ -19,6 +19,8 @@ struct BattleStep
 {
     std::size_t actor;
     ResourceId resource;
+    GridPosition tile;
+    std::size_t socket;
     bool trigger = false;
     bool frenzy_hit = false;
     BattleInaction inaction = BattleInaction::None;
@@ -47,8 +49,11 @@ public:
     std::optional<BattleResult> result() const { return battle_result; }
     const CombatStats& player_stats(std::size_t slot) const { return units[slot].stats; }
     const CombatStats& enemy_stats(std::size_t slot) const { return units[enemy_actor_index(slot)].stats; }
+    const CombatStats& unit_stats(std::size_t actor) const { return units[actor].stats; }
+    const PetGrid& unit_grid(std::size_t actor) const { return units[actor].grid; }
     std::size_t enemy_actor_index(std::size_t slot) const { return first_enemy + slot; }
     bool enemy_actor(std::size_t actor) const { return actor >= first_enemy; }
+    std::optional<std::size_t> front_slot(bool enemy) const;
     void step(const ContentRegistry& content);
     const std::optional<BattleStep>& last_action() const { return action; }
     const std::optional<BattleImpact>& pending_impact() const { return impact; }

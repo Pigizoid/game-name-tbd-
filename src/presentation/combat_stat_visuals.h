@@ -7,12 +7,14 @@ namespace Rogu {
 
 enum class HealthDisplay { Maximum, Current };
 enum class CombatStatLayout { Row, Column };
+inline constexpr int CombatStatIconSize = 9;
+inline constexpr int CombatStatRowStep = CombatStatIconSize + 2;
 
 inline void draw_combat_stats(int x, int y, const CombatStats& stats,
                               HealthDisplay health = HealthDisplay::Maximum, int scale = 2,
                               CombatStatLayout layout = CombatStatLayout::Row)
 {
-    constexpr int size = 9;
+    constexpr int size = CombatStatIconSize;
     struct Icon
     {
         Graphics::Colour colour;
@@ -42,7 +44,7 @@ inline void draw_combat_stats(int x, int y, const CombatStats& stats,
         Graphics::draw_ui_text(x + (size + 3) * scale, y + scale,
                                value.c_str(), {240, 224, 187}, scale);
         if (layout == CombatStatLayout::Column) {
-            y -= (size + 2) * scale;
+            y -= CombatStatRowStep * scale;
         } else {
             x += (size + 11 + 6 * static_cast<int>(value.size())) * scale;
         }

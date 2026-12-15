@@ -237,7 +237,7 @@ Formation is inspired by **Super Auto Pets**.
 - Position affects which pet is targeted by enemies.
 - Front-positioned pets are normally attacked first.
 - Some enemy effects can bypass the front line.
-- When a front pet dies, the next pet automatically moves forward.
+- When the front unit on either side falls, the surviving formation slides forward until its next unit occupies the old front position. Craft slots and unit identities carry through the fight.
 - Position can also affect which pets buff or otherwise interact with one another.
 
 All characters can rearrange pet positions.
@@ -267,6 +267,8 @@ Combat is an automated, turn-based system inspired by **Super Auto Pets**.
 
 Formation changes, special actions, and any one-time item use happen before combat begins. Once combat starts, rounds resolve automatically. During Battle, the player can change play speed and inspect enemy builds. See the [Battle inputs and outputs inventory](battle_inputs_outputs.md) for the pre-battle handoff and remaining design decisions.
 
+Battle opens at **Stopped**, with both sides available to inspect. Press **Fight** in the header to begin combat at Normal speed and reveal the round number there.
+
 Each combat round currently follows this order:
 
 1. **Player phase.** In formation order, queue First Light for one surviving player pet at a time. Finish its chain, including impacts and reactions from either side, before queuing the next pet's First Light.
@@ -285,7 +287,8 @@ Tile energy resets to 100 at the beginning of each new turn. Energy does not res
 - Show the resource that triggered a tile as a queued icon. When it pops, replace it with the tile's eligible outcomes in socket order. Direct activations such as Relay Right reveal the destination tile's outcomes directly. Each pop emits a short burst in the resource's colour.
 - Stat effects launch a gold cube from the pop to the affected unit. The flight takes one playback interval at any distance. Stats update, the recipient flashes gold, and resulting triggers join the queue on impact. Stopped holds a flight in place. Fastest applies impacts without a travel delay.
 - When an outcome has no effect, show a red border on its popping icon and give the reason in the action readout. An outcome that has no primary impact still contributes its Frenzy hit.
-- Show the current round number during Battle. Current energy can be shown when inspecting a tile if needed.
+- Show the current round number during Battle. Resource sockets display the energy remaining on their tile as a backdrop that drains downward. At zero energy, show occupied sockets at 25% opacity. Briefly outline the actual socket when its trigger or outcome pops.
+- On impact, show the signed change above the affected HP or shield value. Damage and shield loss appear red. Healing and shield gains appear green. The number rises and fades.
 
 ### Pet actions and targeting
 
@@ -323,7 +326,7 @@ Frenzy and healing or shield generation can overlap during rounds 10–14. From 
 
 - Hover an enemy in Battle Select to preview its health, attack, defence, and individual loot. Hover **Triggers and Actions** to see separate lists of its equipped triggers and outcomes. List each resource once.
 - In Battle Select, keep the board layout, resource copy counts, and trigger-to-outcome pairings hidden.
-- Once the Battle scene opens, inspect an enemy by hovering or clicking to see its full tile layout and exact socket contents, including repeated resources and trigger-to-outcome pairings. Players can use this information to understand the current chain and adapt their builds for later encounters. The exact inspection interaction is open.
+- Once the Battle scene opens, click a pet or enemy to inspect its full tile layout and exact socket contents, including repeated resources and trigger-to-outcome pairings. Hover an occupied socket to see the resource effect and its tile's current energy out of 100.
 
 ### Battle outcomes and pet recovery
 
@@ -377,8 +380,8 @@ This creates route choice while preserving the intended sequence of location typ
 
 ### Battle selection
 
-- Generate three battle offers independently for each area. The current prototype generates lineups of one to five enemies, with randomized stats and tile sockets. If no tile rolls a turn-start trigger, there is a 90% chance to add one by replacing a trigger on a randomly chosen enemy tile.
-- Select a route to inspect it. **Back to Craft** leaves the build editable and preserves the same offers for the area. **Fight** commits the selected encounter and locks in the build.
+- Generate three battle offers independently for each area. The current prototype generates lineups of one to five enemies, with randomized stats and one to four tiles per enemy. Grow a connected board by adding each tile in an empty orthogonal space beside the existing footprint. Relay Right can roll where a tile exists immediately to the right. If no tile rolls a turn-start trigger, there is a 90% chance to add one by replacing a trigger on a randomly chosen enemy tile.
+- Select a route to inspect it. **Back to Craft** leaves the build editable and preserves the same offers for the area. **Enter Battle** commits the selected encounter and locks in the build.
 - Show the lineup and scouting information on the left and the three routes on the right. Use the animated grey Craft frame around the preview, with a point connecting it to the selected route. Prototype enemies use 10–50 triangle placeholders each.
 
 ### Battle rewards
@@ -457,7 +460,7 @@ Craft
 
 Route Selection 1
   ├─ Select a route ─────────> Preview that encounter
-  ├─ Fight ──────────────────> Battle
+  ├─ Enter Battle ───────────> Battle
   └─ Back to Craft ──────────> Craft
 
 Battle

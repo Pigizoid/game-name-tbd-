@@ -19,6 +19,7 @@ struct Activation
     GridPosition tile;
     ActivationCause cause = ActivationCause::Direct;
     std::optional<ResourceId> trigger;
+    std::size_t trigger_socket = 0;
 };
 
 class ActivationQueue

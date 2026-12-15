@@ -54,9 +54,10 @@ using TileSockets = std::array<std::optional<ResourceId>, 4>;
 
 struct Tile
 {
+    static constexpr int EnergyPerRound = 100;
     TileId id = 0;
     TileSockets sockets{};
-    int energy = 100;
+    int energy = EnergyPerRound;
     bool stunned = false;
 };
 

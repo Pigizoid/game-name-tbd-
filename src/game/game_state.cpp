@@ -50,17 +50,42 @@ PetGrid generate_enemy_grid(const std::vector<ResourceId>& triggers,
                             const std::vector<ResourceId>& final_tile_outcomes,
                             std::mt19937& random)
 {
-    const int width = std::uniform_int_distribution<int>(1, 4)(random);
-    PetGrid grid{width, 1, {}};
-    for (int x = 0; x < width; ++x) {
-        Tile tile{static_cast<TileId>(x + 1)};
+    const auto count = std::uniform_int_distribution<std::size_t>(1, 4)(random);
+    constexpr std::array<GridPosition, 4> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    std::vector<GridPosition> footprint{{0, 0}};
+    while (footprint.size() < count) {
+        std::vector<GridPosition> open;
+        for (const auto cell : footprint) {
+            for (const auto direction : directions) {
+                const GridPosition next{cell.x + direction.x, cell.y + direction.y};
+                if (std::find(footprint.begin(), footprint.end(), next) == footprint.end() &&
+                    std::find(open.begin(), open.end(), next) == open.end()) {
+                    open.push_back(next);
+                }
+            }
+        }
+        footprint.push_back(open[std::uniform_int_distribution<std::size_t>(0, open.size() - 1)(random)]);
+    }
+
+    const auto [left, right] = std::minmax_element(footprint.begin(), footprint.end(),
+        [](GridPosition a, GridPosition b) { return a.x < b.x; });
+    const auto [top, bottom] = std::minmax_element(footprint.begin(), footprint.end(),
+        [](GridPosition a, GridPosition b) { return a.y < b.y; });
+    const int width = right->x - left->x + 1;
+    const int height = bottom->y - top->y + 1;
+    PetGrid grid{width, height, std::vector<std::optional<Tile>>(width * height)};
+    for (std::size_t index = 0; index < footprint.size(); ++index) {
+        const auto position = footprint[index];
+        Tile tile{static_cast<TileId>(index + 1)};
         tile.sockets[0] = random_resource(triggers, random);
-        const auto& tile_outcomes = x + 1 == width ? final_tile_outcomes : outcomes;
-        const int count = std::uniform_int_distribution<int>(1, 3)(random);
-        for (int i = 1; i <= count; ++i) {
+        const bool has_right = std::find(footprint.begin(), footprint.end(),
+                                         GridPosition{position.x + 1, position.y}) != footprint.end();
+        const auto& tile_outcomes = has_right ? outcomes : final_tile_outcomes;
+        const int outcome_count = std::uniform_int_distribution<int>(1, 3)(random);
+        for (int i = 1; i <= outcome_count; ++i) {
             tile.sockets[i] = random_resource(tile_outcomes, random);
         }
-        grid.cells.emplace_back(tile);
+        grid.at({position.x - left->x, position.y - top->y}) = tile;
     }
     return grid;
 }
@@ -101,8 +126,14 @@ BattleOffer generate_battle_offer(const std::vector<ResourceId>& resource_ids,
     if (!has_turn_start && std::bernoulli_distribution(0.9)(random)) {
         auto& enemy = offer.enemies[std::uniform_int_distribution<int>(0, enemies - 1)(random)];
         auto& tiles = enemy.grid.cells;
-        const auto index = std::uniform_int_distribution<std::size_t>(0, tiles.size() - 1)(random);
-        tiles[index]->sockets.front() = StarterResource::TurnStart;
+        const auto count = std::count_if(tiles.begin(), tiles.end(), [](const auto& tile) { return tile.has_value(); });
+        auto index = std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
+        for (auto& tile : tiles) {
+            if (tile && index-- == 0) {
+                tile->sockets.front() = StarterResource::TurnStart;
+                break;
+            }
+        }
     }
     for (auto& enemy : offer.enemies) {
         enemy.guaranteed_loot = roll_guaranteed_loot(enemy.used_resources(), guaranteed_count(random), random);

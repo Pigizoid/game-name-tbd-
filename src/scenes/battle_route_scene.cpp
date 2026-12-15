@@ -24,7 +24,7 @@ constexpr std::array<UiRect, 5> Controls{{{562, 538, 210, 104}, {562, 416, 210, 
                                          {562, 294, 210, 104}, {28, 47, 180, 48},
                                          {562, 47, 210, 48}}};
 constexpr int Back = 3;
-constexpr int Fight = 4;
+constexpr int EnterBattle = 4;
 
 void fill(UiRect bounds, Colour colour)
 {
@@ -199,7 +199,7 @@ SceneOutput BattleRouteScene::update(const SceneInput& input)
     if (clicked == Back) {
         return {SceneAction::BackRequested, SceneId::Craft};
     }
-    if (clicked == Fight && state && state->choose_battle(selected)) {
+    if (clicked == EnterBattle && state && state->choose_battle(selected)) {
         return {SceneAction::None, SceneId::Battle};
     }
     if (clicked >= 0 && clicked < Back && state && state->battle_offers()) {
@@ -251,9 +251,9 @@ void BattleRouteScene::render()
           pressed == Back && hovered == Back ? Inset : Panel);
     Graphics::draw_ui_text(42, 63, "BACK TO CRAFT", Cream, 2);
     if (has_offers) {
-        frame(Controls[Fight], Gold, pressed == Fight && hovered == Fight ? Inset :
-              hovered == Fight ? Colour{117, 86, 48} : Selected, 2);
-        Graphics::draw_ui_text(623, 61, "FIGHT", Cream, 3);
+        frame(Controls[EnterBattle], Gold, pressed == EnterBattle && hovered == EnterBattle ? Inset :
+              hovered == EnterBattle ? Colour{117, 86, 48} : Selected, 2);
+        Graphics::draw_ui_text(596, 64, "ENTER BATTLE", Cream, 2);
     }
 }
 

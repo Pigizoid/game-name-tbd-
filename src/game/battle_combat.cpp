@@ -7,12 +7,6 @@
 
 namespace Rogu {
 
-namespace {
-
-constexpr int RoundEnergy = 100;
-
-} // namespace
-
 BattleCombat::BattleCombat(const std::vector<std::optional<PetState>>& players, const BattleOffer& offer)
     : first_enemy(players.size())
 {
@@ -37,8 +31,8 @@ void BattleCombat::reset_round()
         unit.activations_left = 0;
         for (auto& tile : unit.grid.cells) {
             if (tile) {
-                tile->energy = RoundEnergy;
-                unit.activations_left += 10 * RoundEnergy;
+                tile->energy = Tile::EnergyPerRound;
+                unit.activations_left += 10 * Tile::EnergyPerRound;
             }
         }
     }
@@ -104,6 +98,12 @@ void BattleCombat::check_result()
     }
 }
 
+std::optional<std::size_t> BattleCombat::front_slot(bool enemy) const
+{
+    const auto position = front(enemy);
+    return position ? std::optional<std::size_t>{position->slot} : std::nullopt;
+}
+
 void BattleCombat::listen(std::size_t actor, ResourceId trigger)
 {
     const auto& grid = units[actor].grid;
@@ -114,9 +114,9 @@ void BattleCombat::listen(std::size_t actor, ResourceId trigger)
             if (!tile) {
                 continue;
             }
-            for (const auto socket : tile->sockets) {
-                if (socket == trigger) {
-                    activations.push({static_cast<PetId>(actor), cell, ActivationCause::Event, trigger});
+            for (std::size_t socket = 0; socket < tile->sockets.size(); ++socket) {
+                if (tile->sockets[socket] == trigger) {
+                    activations.push({static_cast<PetId>(actor), cell, ActivationCause::Event, trigger, socket});
                 }
             }
         }
@@ -303,7 +303,7 @@ bool BattleCombat::next_outcome(const ContentRegistry& content)
             current_activation = candidate;
             next_socket = 0;
             if (candidate.trigger) {
-                action = BattleStep{candidate.pet, *candidate.trigger, true};
+                action = BattleStep{candidate.pet, *candidate.trigger, candidate.tile, candidate.trigger_socket, true};
                 return true;
             }
         }
@@ -312,12 +312,13 @@ bool BattleCombat::next_outcome(const ContentRegistry& content)
         const auto cell = current_activation->tile;
         auto& tile = *units[actor].grid.at(cell);
         while (next_socket < tile.sockets.size()) {
-            const auto* definition = executable_outcome(tile.sockets[next_socket++], content);
+            const auto socket = next_socket++;
+            const auto* definition = executable_outcome(tile.sockets[socket], content);
             if (!definition) {
                 continue;
             }
             --tile.energy;
-            action = BattleStep{actor, definition->id};
+            action = BattleStep{actor, definition->id, cell, socket};
             action->inaction = resolve_outcome(actor, cell, *definition, content);
             if (!impact) {
                 queue_frenzy_hit();

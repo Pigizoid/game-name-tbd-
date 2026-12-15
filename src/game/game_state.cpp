@@ -151,8 +151,7 @@ void GameState::start_new_run()
     resources = {StarterResource::TurnStart, StarterResource::WhenHit, StarterResource::Strike,
                  StarterResource::Guard, StarterResource::Mend, StarterResource::RelayRight};
     trinkets = {BrassBell};
-    activations.clear();
-    combat_log.clear();
+    active_combat.reset();
     offered_battles.reset();
     chosen_battle.reset();
 }
@@ -408,7 +407,8 @@ bool GameState::choose_battle(std::size_t index)
         return false;
     }
     chosen_battle = index;
-    begin_battle();
+    active_combat.emplace(player_pets, (*offered_battles)[index]);
+    phase = GamePhase::Battle;
     return true;
 }
 
@@ -447,6 +447,7 @@ void GameState::advance_area()
         phase = GamePhase::Craft;
         offered_battles.reset();
         chosen_battle.reset();
+        active_combat.reset();
     }
 }
 
@@ -459,32 +460,6 @@ void GameState::restore_pet_health()
     }
     for (auto& pet : reserve_pets) {
         pet.stats.health = pet.stats.max_health;
-    }
-}
-
-void GameState::begin_battle()
-{
-    phase = GamePhase::Battle;
-    activations.clear();
-    combat_log.push_back("Battle started");
-}
-
-void GameState::queue_activation(Activation activation)
-{
-    activations.push(activation);
-}
-
-void GameState::resolve_pending_activations()
-{
-    while (!activations.empty())
-    {
-        const Activation activation = activations.pop();
-        combat_log.push_back("Tile activation resolved");
-
-        // Outcome resolution will be added here once the first resource
-        // catalogue exists. Keeping the queue boundary explicit lets us test
-        // ordering before adding the full combat rules.
-        (void)activation;
     }
 }
 

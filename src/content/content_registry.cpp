@@ -13,11 +13,11 @@ ContentRegistry::ContentRegistry()
     add_resource({StarterResource::WhenHit, "Recoil", Role::Trigger,
                   "Activates this tile when this pet takes damage."});
     add_resource({StarterResource::Strike, "Strike", Role::Outcome,
-                  "Deals damage to the front enemy."});
+                  "Deals this unit's attack damage to the opposing front unit."});
     add_resource({StarterResource::Guard, "Guard", Role::Outcome,
-                  "Raises defence for this pet."});
+                  "Adds 1 shield. Disabled in Bloodlust.", 1, true});
     add_resource({StarterResource::Mend, "Mend", Role::Outcome,
-                  "Restores health to this pet."});
+                  "Restores 1 HP. Disabled in Bloodlust.", 1, true});
     add_resource({StarterResource::RelayRight, "Relay Right", Role::Outcome,
                   "Directly activates the tile to the right."});
 }

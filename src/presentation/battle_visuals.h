@@ -29,25 +29,27 @@ inline void draw_battle_loot(ResourceId resource, int x, int y, bool hovered)
     });
 }
 
-inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y)
+inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y, int width = 474)
 {
     constexpr Graphics::Colour Cream{240, 224, 187};
     constexpr Graphics::Colour Gold{221, 170, 98};
     constexpr Graphics::Colour Muted{169, 181, 164};
-    Graphics::draw_ui_rect(x, y, 474, 74, Gold);
-    Graphics::draw_ui_rect(x + 1, y + 1, 472, 72, {27, 35, 33});
+    Graphics::draw_ui_rect(x, y, width, 74, Gold);
+    Graphics::draw_ui_rect(x + 1, y + 1, width - 2, 72, {27, 35, 33});
     Graphics::draw_ui_text(x + 12, y + 51, item.name.c_str(), Cream, 2);
     const char* role = item.role == ResourceDefinition::Role::Trigger ? "TRIGGER" : "OUTCOME";
-    Graphics::draw_ui_text(x + 410, y + 53, role, Gold, 1);
-    constexpr std::size_t columns = 37;
+    Graphics::draw_ui_text(x + width - 64, y + 53, role, Gold, 1);
+    const int description_scale = width < 474 ? 1 : 2;
+    const int line_height = description_scale == 1 ? 10 : 17;
+    const auto columns = static_cast<std::size_t>((width - 30) / (6 * description_scale));
     std::istringstream words(item.description);
     std::string word;
     std::string line;
     int text_y = y + 29;
     while (words >> word) {
         if (!line.empty() && line.size() + 1 + word.size() > columns) {
-            Graphics::draw_ui_text(x + 12, text_y, line.c_str(), Muted, 2);
-            text_y -= 17;
+            Graphics::draw_ui_text(x + 12, text_y, line.c_str(), Muted, description_scale);
+            text_y -= line_height;
             line.clear();
         }
         if (!line.empty()) {
@@ -55,7 +57,7 @@ inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y)
         }
         line += word;
     }
-    Graphics::draw_ui_text(x + 12, text_y, line.c_str(), Muted, 2);
+    Graphics::draw_ui_text(x + 12, text_y, line.c_str(), Muted, description_scale);
 }
 
 inline void draw_battle_enemy(const BattleEnemy& enemy, int x, int y, int size)

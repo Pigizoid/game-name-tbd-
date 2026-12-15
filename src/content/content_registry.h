@@ -16,6 +16,8 @@ struct ResourceDefinition
     enum class Role { Trigger, Outcome };
     Role role = Role::Outcome;
     std::string description;
+    int amount = 0;
+    bool round_limited = false;
 };
 
 struct CharacterDefinition

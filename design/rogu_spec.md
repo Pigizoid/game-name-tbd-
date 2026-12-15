@@ -294,11 +294,17 @@ Tile energy resets to 100 at the beginning of each new turn. Energy does not res
 
 The defence value represents a spendable shield pool. One point of shield is spent for each point of incoming damage it blocks. Any remaining damage reduces HP. For example, 3 shield blocks 3 points of an 8-damage hit, leaving 5 HP damage and 0 shield. A 1-damage hit against 3 shield uses 1 shield and leaves 2.
 
-### Resource round limit
+### Bloodlust and the resource round limit
 
-Resources can have a round-limit flag. A flagged resource can contribute its effect during rounds 1 through 10. From round 11 onward, its effect is disabled. Shield generation and health regeneration are candidates because they can let teams continually undo incoming damage. The flag applies to the individual resource, so eligible outcomes on the same tile can still resolve.
+Bloodlust starts at the beginning of round 15. From that point on, the round-limit flag disables healing and shield generation from flagged resources. Rounds 1–14 are eligible. The flag applies to the individual resource, so eligible outcomes on the same tile can still resolve.
 
 The cutoff is independent of tile energy and the per-round activation safeguard. At the cutoff, existing HP and shield carry forward under their ordinary rules. The final list of flagged resources remains open.
+
+### Frenzy
+
+Frenzy starts at the beginning of round 10 and stays active through the end of the battle. Each resolved outcome pop adds 1 attack damage against the opposing side's frontmost surviving unit. A player pet's pops damage the enemy frontline, and an enemy's pops damage the player frontline. This gives longer chains more opportunities to deal damage, including chains that mainly apply status effects. Change the arena background colour when Frenzy starts.
+
+Frenzy and healing or shield generation can overlap during rounds 10–14. From round 15, Frenzy remains active alongside Bloodlust. The position of the extra attack damage within each outcome and how to handle rounds with no pops remain open.
 
 ### Enemy actions and targeting
 
@@ -415,7 +421,9 @@ No separate scenes are planned for pet formation, battle results, pet discovery,
 
 ### Current progression prototype
 
-Battle uses **Win Battle** and **Lose Battle** test buttons. Generated enemy builds currently drive scouting and rewards. The event screens use placeholder choices for navigation. Confirming the Well advances the area, resets its battle offers, and returns to Craft. Automated combat, event rewards, and bucket capacity and retention rules remain planned.
+Battle resolves the active formations automatically and sends the player to Loot on victory or Game Over on defeat. In this prototype, each side queues its First Light activations before its basic attacks. Recoil queues when a surviving unit loses HP. Strike uses the unit's attack, Guard grants 1 shield, and Mend restores 1 HP. During Frenzy, the bonus hit resolves after the outcome, using the frontmost opponent at that moment. In Bloodlust, Guard and Mend are skipped without a pop or energy cost. A Bloodlust round with no damage or shield spent currently ends the battle as a stalemate and sends the player to Game Over.
+
+The event screens use placeholder choices for navigation. Confirming the Well advances the area, resets its battle offers, and returns to Craft. Event rewards and bucket capacity and retention rules remain planned.
 
 ### Rough scene navigation
 

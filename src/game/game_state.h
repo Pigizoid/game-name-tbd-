@@ -1,6 +1,6 @@
 #pragma once
 
-#include "activation.h"
+#include "battle_combat.h"
 
 #include <string>
 #include <variant>
@@ -78,8 +78,6 @@ struct GameState
     std::size_t team_capacity = StartingTeamCapacity;
     std::vector<ResourceId> resources;
     std::vector<TrinketId> trinkets;
-    ActivationQueue activations;
-    std::vector<std::string> combat_log;
 
     void start_new_run();
     static PetState make_starter_pet();
@@ -98,16 +96,16 @@ struct GameState
     void prepare_battle_offers(const ContentRegistry& content);
     bool choose_battle(std::size_t index);
     const BattleOffer* current_battle() const;
+    BattleCombat* combat() { return active_combat ? &*active_combat : nullptr; }
+    const BattleCombat* combat() const { return active_combat ? &*active_combat : nullptr; }
     void finish_battle(bool won);
     void advance_area();
-    void begin_battle();
-    void queue_activation(Activation activation);
-    void resolve_pending_activations();
 
 private:
     void restore_pet_health();
     std::optional<std::array<BattleOffer, 3>> offered_battles;
     std::optional<std::size_t> chosen_battle;
+    std::optional<BattleCombat> active_combat;
     void remove_trailing_team_gaps();
     const Tile* tile_at(SocketAddress address) const;
     Tile* tile_at(SocketAddress address);

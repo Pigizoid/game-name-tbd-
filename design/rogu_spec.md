@@ -33,7 +33,7 @@ Resources are the component-level building blocks used to construct tiles. There
 
 Targets are defined by outcome resources rather than by a separate targeting resource type. For example, an outcome can specify attacking the front enemy or directly triggering the tile above.
 
-- Resources are acquired throughout an area, including from events and guaranteed random drops after battles.
+- Resources are acquired throughout an area, including from events and battle rewards. Battle rewards include previewed drops from the enemies’ equipped resources and a hidden bonus from the resource catalogue.
 - Resources collected during an area are gathered before the player makes their final selection of what to retain.
 - At the end-of-area well, the player chooses which resources to bring to the craft zone to keep, subject to the bucket's capacity.
 - Resources are the only inventory category stored in the well bucket.
@@ -115,6 +115,7 @@ These are averages rather than fixed values. Individual pets may differ.
 - Give resource triggers a pointed frame and outcomes a rounded frame in inventory and on the editable board. Resource symbols identify individual effects. Greyscale common resources and coloured rare resources are deferred.
 - Drag resources from the inventory onto sockets. Hovering over a resource shows its name and description in the Craft UI, including when the resource is installed in a tile.
 - Open Craft on the team formation. Click a team pet to zoom into its socket board within the same workspace. The X control zooms back to the formation.
+- Use the shared heart, sword, and shield icons for health, attack, and defence in Craft, Battle Select, and Battle. Craft shows a single full-health value.
 - Use Resources, Pets, and Trinkets inventory tabs. The Pets tab holds reserves. Drag pets between the reserve and the team or drag across the team to change formation order. An occupied slot swaps pets when the team is at capacity. Size the formation to show additional slots when capacity grows.
 - Drag a trinket onto a team pet or its slot on the socket board. Drag an equipped trinket back into the Trinkets tab to store it. The prototype gives every character one Brass Bell to try equipping and unequipping.
 - Tile inspection is a later interaction. Clicking a tile can bring it forward and zoom it in for a close-up.
@@ -208,6 +209,8 @@ Pets have their own innate combat stats, while tiles can add to or modify those 
 
 Trinkets provide special passive effects. They are stored separately from resources and do not use well bucket capacity.
 
+Events are the source of found trinkets. The starting Brass Bell is a test item supplied by the Craft prototype.
+
 Possible trinket effects include:
 - +10 HP.
 - Heal 1 HP each turn.
@@ -230,7 +233,7 @@ Items, events and other effects may also increase a pet's available grid capacit
 
 Formation is inspired by **Super Auto Pets**.
 
-- Pets occupy positions in the player's formation.
+- Pets occupy slots in the player's formation. In Craft, moving a pet to an empty slot or returning it to reserve can leave a gap. Reordering across occupied slots preserves existing gaps.
 - Position affects which pet is targeted by enemies.
 - Front-positioned pets are normally attacked first.
 - Some enemy effects can bypass the front line.
@@ -249,6 +252,12 @@ The character is the owner of the pets.
 - Players may also hold special one-time items or use special actions before an auto-battle begins.
 
 The exact character roster, character progression and complete rules for pre-battle actions remain under design.
+
+### Wardrobe prototype
+
+- Choose between Keeper, Tinker, and Scout in a 3D wardrobe. Cycling characters slides their outfits across the wardrobe.
+- Hover a door to focus the camera on it. The left door shows the character name and a powers placeholder. The right door previews the shared starter pet board with its installed resources.
+- All three characters use the same starter loadout in the prototype. Character-specific powers and loadouts remain under design.
 
 ## 10. Combat
 
@@ -282,17 +291,15 @@ Tile energy resets to 100 at the beginning of each new turn. Energy does not res
 
 ### Enemy information and hidden construction
 
-- Enemies have ordinary combat stats and effect lists.
-- The player does not directly see an enemy's tile construction before battle.
-- The information presented should still give the player enough of an indication to prepare intelligently.
-
-This preserves uncertainty while allowing informed preparation.
+- Hover an enemy in Battle Select to preview its health, attack, defence, and individual loot. Hover **Triggers and Actions** to see separate lists of its equipped triggers and outcomes. List each resource once.
+- Keep the board layout, resource copy counts, and trigger-to-outcome pairings hidden. The player can see what an enemy can do while the exact sequence remains uncertain.
 
 ### Battle outcomes and pet recovery
 
 - If all enemies are defeated, the player wins.
 - If all player pets are defeated, the player loses.
-- If the player wins, fallen pets revive at the end of the battle.
+- On victory, fallen pets revive and both active and reserve pets recover to full health.
+- Starting a new area also restores active and reserve pets to full health.
 
 Pets therefore can be defeated during an encounter without necessarily being permanently lost from the run.
 
@@ -320,7 +327,7 @@ An area consists of one complete progression loop:
 
 - **Craft:** Use retained resources to fill and rearrange the contents of the pet's tiles and recycle resources.
 - **Battle:** Fight an enemy team.
-- **Loot:** Collect resources and other rewards.
+- **Loot:** Review the resources awarded on victory, including the revealed bonus for each enemy.
 - **Event:** Resolve an event, discover a pet or handle another special interaction.
 - **Well / Bucket:** Choose which collected resources to retain for the next area, within the bucket's capacity.
 - The next area begins with another craft phase.
@@ -337,6 +344,30 @@ The event and battle locations may sometimes have special variations. For exampl
 
 This creates route choice while preserving the intended sequence of location types.
 
+### Battle selection
+
+- Generate three battle offers independently for each area. The current prototype generates lineups of one to five enemies, with randomized stats and tile sockets. If no tile rolls a turn-start trigger, there is a 90% chance to add one by replacing a trigger on a randomly chosen enemy tile.
+- Select a route to inspect it. **Back to Craft** leaves the build editable and preserves the same offers for the area. **Fight** commits the selected encounter and locks in the build.
+- Show the lineup and scouting information on the left and the three routes on the right. Use the animated grey Craft frame around the preview, with a point connecting it to the selected route. Prototype enemies use 10–50 triangle placeholders each.
+
+### Battle rewards
+
+Battle rewards consist of resources. Each enemy rolls its own previewed drops and hidden bonus. The preview displays each accepted drop as a separate square icon. Hovering an icon shows the resource’s name and effect.
+
+For previewed drops, use the following number of roll attempts for **each enemy**.
+
+| Enemies in the encounter | Roll attempts per enemy |
+| --- | --- |
+| 1 | 3–5 |
+| 2 | 2–5 |
+| 3 | 1–5 |
+| 4 | 0–5 |
+| 5 | 0–4 |
+
+Each attempt picks uniformly from the distinct trigger and outcome resources installed on that enemy’s tiles. The first copy of a resource is accepted automatically. If that enemy has already accepted a copy, the next copy has a 50% acceptance chance, the third has a 25% chance, the fourth has a 12.5% chance, and so on. A rejected duplicate consumes the attempt, so the final number of drops can fall below the minimum number of attempts.
+
+The hidden bonus rolls independently for each enemy from the full resource catalogue. Counts of **0, 1, 2, 3, 4, and 5** have respective probabilities of **32%, 27%, 20%, 12%, 6%, and 3%**, averaging **1.42 resources per enemy**. The bonus stays hidden during scouting. Victory automatically adds both reward groups to the inventory, and the Loot screen shows them by enemy. Defeat awards no battle loot.
+
 ### Scene model and scene goals
 
 A scene represents a meaningful change in the player's available actions or immediate objective. A variation of a scene, a different piece of content, or a UI window displayed over an existing scene does not require a new scene.
@@ -346,7 +377,7 @@ The planned scenes are:
 - **Main menu / title:** Start a run, open Unlocks, access settings and quit.
 - **Character select:** Choose the character and other pre-game run options before the first craft phase.
 - **Craft:** Build, rearrange and recycle the contents of pet tiles. Manage resources, trinkets and pets and arrange the team within Craft.
-- **Route selection:** Choose one of three battles after Craft, or one of three events after Loot. The same reusable route-choice UI is used for both steps, but the choices are always all battles or all events. The user is free to go back and forth to Craft, being able to prepare for an upcoming battle before choosing it.
+- **Route selection:** Choose one of three battles after Craft, or one of three events after Loot. The planned reusable route-choice UI presents battles and events at their respective steps. Battle Select currently supports scouting and returning to Craft.
 - **Battle:** Resolve normal battles, bosses, special encounters and fights against past pets. These are content variations of the same Battle scene.
 - **Loot:** Present the battle result and collect rewards. A separate battle-results scene is not required.
 - **Event:** Resolve events, including pet discovery and other special interactions. Pet discovery does not require a separate scene.
@@ -363,6 +394,10 @@ The route-choice steps are specifically **Choose Battle (1 of 3)** and later **C
 **Character Select → Craft → Route Selection → Battle → Loot → Route Selection → Event → Well / Bucket → Craft**
 
 No separate scenes are planned for pet formation, battle results, pet discovery, special encounters, individual boss types or other battle variations. These are handled within their parent scenes.
+
+### Current progression prototype
+
+Battle uses **Win Battle** and **Lose Battle** test buttons. Generated enemy builds currently drive scouting and rewards. The event screens use placeholder choices for navigation. Confirming the Well advances the area, resets its battle offers, and returns to Craft. Automated combat, event rewards, and bucket capacity and retention rules remain planned.
 
 ### Rough scene navigation
 
@@ -388,8 +423,9 @@ Craft
   └─ P ──────────────────────> Pause, when enabled
 
 Route Selection 1
-  ├─ Battle route ───────────> Battle
-  └─ Back ───────────────────> Previous scene
+  ├─ Select a route ─────────> Preview that encounter
+  ├─ Fight ──────────────────> Battle
+  └─ Back to Craft ──────────> Craft
 
 Battle
   ├─ Battle won ─────────────> Loot
@@ -477,7 +513,7 @@ These questions remain unresolved or only partially specified.
 - What exact counting convention is used for the pet-wide safeguard of 10 times total tile energy?
 - Can resources be upgraded or transformed?
 - What precisely qualifies as a common-only tile versus a tile containing rare resources for recycling purposes?
-- How are resources and other loot presented and collected during an area?
+- How are event rewards, including trinkets, presented and collected?
 
 ### Combat
 
@@ -485,7 +521,6 @@ These questions remain unresolved or only partially specified.
 - Do pets have a fixed attack order within the player phase, and what determines that order?
 - When do tile triggers resolve within a pet's action and across the whole player phase?
 - How are buffs, debuffs, stun durations and other status effects timed?
-- How are enemy stats and effect lists communicated to the player before battle?
 
 ### Characters, items and progression
 
@@ -502,7 +537,7 @@ The player selects a character who owns a team of pets. Each pet has innate comb
 
 The run proceeds through repeated areas. Each area contains a craft phase, an event, a battle, loot collection and a well interaction. At the well, the player chooses which resources to retain in a limited-capacity bucket for the next craft phase. At each location choice, the player selects one of three options of the same location type.
 
-Before battle, the player can arrange pet formation and use character-determined special actions or one-time items. Combat then resolves automatically in alternating team phases: all surviving player pets act, followed by all surviving enemies. Position affects targeting and pet interactions. Enemies expose stats and effect lists but not their underlying tile construction. Winning revives fallen pets; losing occurs when all player pets are defeated.
+Before battle, the player can scout three stable offers by comparing enemy stats, triggers, outcomes, and previewed drops. The player can return to Craft to adjust the team before committing. The planned combat system resolves automatically in alternating player and enemy phases. Position affects targeting and pet interactions, and character-specific actions and one-time items remain under design. Victory awards the previewed drops and hidden bonuses and restores pets to full health. Losing occurs when all player pets are defeated.
 
 The run grows harder over time, may feature bosses every few areas, and may end around Area 20 before offering endless mode. Secret endings and achievement-based unlocks are possible. The design avoids grind-based meta currency.
 
@@ -512,8 +547,3 @@ This model captures the current direction while keeping unresolved numerical rul
 - Changing the environment but not changing what the player does in the environment is what causes bad replayability
 - Be intentionally weird
 - Some rare fights can be against your past pets
-
-## Random notes
-- The right hand side of the wardrobe might contain a list of starting resources
-- And / or a starting pet shape?
-- We can do both by displaying the resources pre built onto the pet

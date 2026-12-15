@@ -28,6 +28,41 @@ constexpr int DividerBottom = Arena.y + 35;
 constexpr int DividerTop = Arena.y + Arena.height - 44;
 constexpr UiRect Inspector{482, 481, 278, 135};
 constexpr UiRect CloseInspector{728, 586, 22, 21};
+constexpr double PopDuration = 0.10;
+
+struct ChainDisplay
+{
+    std::vector<std::vector<ResourceId>> outcomes;
+    std::optional<BattleStep> last_action;
+    double pop_time_left;
+    int screen_height;
+
+    void draw(std::size_t actor, int centre, int bottom, int slot_width) const
+    {
+        if (actor >= outcomes.size() || slot_width < 22) {
+            return;
+        }
+        const int size = std::min(28, slot_width - 6);
+        const int stride = size + 4;
+        const int left = centre - size / 2;
+        const bool popping = pop_time_left > 0.0 && last_action &&
+                             last_action->actor == actor && last_action->outcome;
+        const double remaining = popping ? pop_time_left / PopDuration : 0.0;
+        if (popping) {
+            draw_battle_resource_icon(*last_action->outcome, left, bottom, size, true, remaining);
+        }
+        int y = bottom + static_cast<int>(std::lround(stride * remaining));
+        bool next = true;
+        for (const auto resource : outcomes[actor]) {
+            if (y >= screen_height) {
+                break;
+            }
+            draw_battle_resource_icon(resource, left, y, size, next && !popping);
+            y += stride;
+            next = false;
+        }
+    }
+};
 
 struct SpeedControl
 {
@@ -74,14 +109,18 @@ void draw_platform(int x, int width, bool occupied, bool highlighted = false)
     }
 }
 
+int grid_step(const PetGrid& grid, UiRect area)
+{
+    if (grid.width <= 0 || grid.height <= 0) {
+        return 0;
+    }
+    return std::min(area.width / grid.width, area.height / grid.height);
+}
+
 std::optional<ResourceId> draw_battle_grid(const PetGrid& grid, UiRect area,
                                            int mouse_x = -1, int mouse_y = -1)
 {
-    if (grid.width <= 0 || grid.height <= 0) {
-        return {};
-    }
-
-    const int step = std::min(area.width / grid.width, area.height / grid.height);
+    const int step = grid_step(grid, area);
     if (step < 4) {
         return {};
     }
@@ -147,7 +186,8 @@ void draw_unit_stats(int centre, int spacing, const char* name, const CombatStat
     }
 }
 
-void draw_player_formation(const GameState& state, const BattleCombat& combat)
+void draw_player_formation(const GameState& state, const BattleCombat& combat,
+                           const ChainDisplay& chains)
 {
     const auto slots = std::max(state.team_capacity, state.player_pets.size());
     const int right = CentreLine - FormationGap;
@@ -165,7 +205,9 @@ void draw_player_formation(const GameState& state, const BattleCombat& combat)
         }
         if (alive) {
             const int board_size = std::min(104, spacing - 12);
-            draw_battle_grid(pet->grid, {centre - board_size / 2, Ground + 7, board_size, board_size});
+            const UiRect board{centre - board_size / 2, Ground + 7, board_size, board_size};
+            draw_battle_grid(pet->grid, board);
+            chains.draw(index, centre, board.y + grid_step(pet->grid, board) * pet->grid.height + 8, spacing);
         }
         const std::string name = pet->id == 1 ? "STARTER PET" : "PET " + std::to_string(pet->id);
         draw_unit_stats(centre, spacing, name.c_str(), combat.player_stats(index), alive ? Cream : Muted);
@@ -185,6 +227,7 @@ UiRect enemy_slot(const BattleOffer& battle, std::size_t index)
 }
 
 void draw_enemy_formation(const BattleOffer& battle, const BattleCombat& combat,
+                          const ChainDisplay& chains,
                           std::optional<std::size_t> hovered,
                           std::optional<std::size_t> inspected)
 {
@@ -198,7 +241,9 @@ void draw_enemy_formation(const BattleOffer& battle, const BattleCombat& combat,
         if (occupied) {
             const auto& enemy = battle.enemies[index];
             if (alive) {
-                draw_battle_enemy(enemy, centre, Ground + 5, std::min(88, slot.width - 8));
+                const int size = std::min(88, slot.width - 8);
+                draw_battle_enemy(enemy, centre, Ground + 5, size);
+                chains.draw(combat.enemy_actor_index(index), centre, Ground + 13 + size, slot.width);
             }
             draw_unit_stats(centre, slot.width, enemy.name, combat.enemy_stats(index),
                             highlighted ? Gold : alive ? Cream : Muted);
@@ -300,6 +345,7 @@ SceneOutput BattleScene::update(const SceneInput& input)
     if (!combat || !content || speed == 0) {
         return {};
     }
+    pop_time_left = std::max(0.0, pop_time_left - input.delta_time);
     if (const auto result = combat->result()) {
         result_time += input.delta_time;
         if (result_time >= 1.0) {
@@ -313,6 +359,7 @@ SceneOutput BattleScene::update(const SceneInput& input)
     const double interval = Speeds[speed].interval;
     if (interval == 0.0) {
         // Leave time to process input even when a long chain has no playback delay.
+        pop_time_left = 0.0;
         for (int step = 0; step < 256 && !combat->result(); ++step) {
             combat->step(*content);
         }
@@ -320,6 +367,8 @@ SceneOutput BattleScene::update(const SceneInput& input)
         step_time += input.delta_time;
         if (step_time >= interval) {
             combat->step(*content);
+            const auto& action = combat->last_action();
+            pop_time_left = action && action->outcome ? PopDuration : 0.0;
             step_time = 0.0;
         }
     }
@@ -331,8 +380,6 @@ void BattleScene::render()
     int width = 0, height = 0;
     Graphics::screen_size(width, height);
     fill({0, 0, width, height}, Background);
-    Graphics::draw_ui_text(28, height - 72, "BATTLE", Cream, 4);
-
     const auto* state = scene_context().game_state;
     const auto* combat = state ? state->combat() : nullptr;
     Colour wall = ArenaWall;
@@ -357,6 +404,19 @@ void BattleScene::render()
     centred_text((CentreLine + RightEdge) / 2, Arena.y + Arena.height - 59, "ENEMIES", Muted, 2);
 
     if (state && combat) {
+        const auto* content = scene_context().content;
+        const ChainDisplay chains{content ? combat->pending_outcomes(*content) :
+                                           std::vector<std::vector<ResourceId>>{},
+                                  combat->last_action(), pop_time_left, height};
+        draw_player_formation(*state, *combat, chains);
+        if (const auto* battle = state->current_battle()) {
+            draw_enemy_formation(*battle, *combat, chains, hovered_enemy, inspected_enemy);
+            if (inspected_enemy && *inspected_enemy < battle->enemies.size()) {
+                draw_enemy_inspector(battle->enemies[*inspected_enemy], content, mouse_x, mouse_y);
+            } else if (!battle->enemies.empty()) {
+                centred_text((CentreLine + RightEdge) / 2, 610, "CLICK AN ENEMY TO INSPECT", Muted, 1);
+            }
+        }
         const auto area = "AREA " + std::to_string(state->area);
         Graphics::draw_ui_text(663, height - 67, area.c_str(), Gold, 2);
         std::string round = "ROUND " + std::to_string(combat->round());
@@ -366,20 +426,9 @@ void BattleScene::render()
             round += "  FRENZY";
         }
         centred_text(width / 2, height - 67, round, Gold, 2);
-        draw_player_formation(*state, *combat);
-        if (const auto* battle = state->current_battle()) {
-            draw_enemy_formation(*battle, *combat, hovered_enemy, inspected_enemy);
-            if (inspected_enemy && *inspected_enemy < battle->enemies.size()) {
-                draw_enemy_inspector(battle->enemies[*inspected_enemy], scene_context().content,
-                                     mouse_x, mouse_y);
-            } else if (!battle->enemies.empty()) {
-                centred_text((CentreLine + RightEdge) / 2, 610, "CLICK AN ENEMY TO INSPECT", Muted, 1);
-            }
-        }
         if (const auto result = combat->result()) {
             centred_text(width / 2, 116, result_label(*result), Gold, 2);
         } else if (const auto& action = combat->last_action()) {
-            const auto* content = scene_context().content;
             const auto* resource = content && action->outcome ? content->find_resource(*action->outcome) : nullptr;
             std::string detail = combat->enemy_actor(action->actor) ? "ENEMY  " : "TEAM  ";
             detail += resource ? resource->name : "ATTACK";
@@ -390,6 +439,7 @@ void BattleScene::render()
         }
     }
 
+    Graphics::draw_ui_text(28, height - 72, "BATTLE", Cream, 4);
     Graphics::draw_ui_text(28, 65, "PLAY SPEED", Muted, 1);
     for (std::size_t index = 0; index < Speeds.size(); ++index) {
         const auto bounds = speed_control(index);

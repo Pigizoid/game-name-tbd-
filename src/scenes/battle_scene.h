@@ -15,6 +15,7 @@ public:
 private:
     double border_time = 0.0;
     double step_time = 0.0;
+    double pop_time_left = 0.0;
     double result_time = 0.0;
     std::size_t speed = 2;
     std::optional<std::size_t> pressed_speed;

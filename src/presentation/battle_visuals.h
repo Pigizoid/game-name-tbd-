@@ -15,18 +15,30 @@ namespace Rogu {
 inline constexpr int BattleLootSquare = 46;
 inline constexpr int BattleLootStep = BattleLootSquare + 10;
 
-inline void draw_battle_loot(ResourceId resource, int x, int y, bool hovered)
+inline void draw_battle_resource_icon(ResourceId resource, int x, int y, int size,
+                                     bool highlighted, double opacity = 1.0)
 {
-    constexpr int glyph_scale = 2;
-    constexpr int padding = (BattleLootSquare - ResourceGlyphSize * glyph_scale) / 2;
-    Graphics::draw_ui_rect(x, y, BattleLootSquare, BattleLootSquare,
-                           hovered ? Graphics::Colour{221, 170, 98} : Graphics::Colour{88, 105, 95});
-    Graphics::draw_ui_rect(x + 1, y + 1, BattleLootSquare - 2, BattleLootSquare - 2, {27, 35, 33});
+    const int glyph_scale = size >= 22 ? 2 : 1;
+    const int padding = (size - ResourceGlyphSize * glyph_scale) / 2;
+    const auto border = highlighted ? Graphics::Colour{221, 170, 98, opacity}
+                                    : Graphics::Colour{88, 105, 95, opacity};
+    // Draw the rim separately so a fading icon's dark interior stays the same opacity.
+    Graphics::draw_ui_rect(x, y, size, 1, border);
+    Graphics::draw_ui_rect(x, y + size - 1, size, 1, border);
+    Graphics::draw_ui_rect(x, y + 1, 1, size - 2, border);
+    Graphics::draw_ui_rect(x + size - 1, y + 1, 1, size - 2, border);
+    Graphics::draw_ui_rect(x + 1, y + 1, size - 2, size - 2, {27, 35, 33, opacity});
     draw_resource_pixels(resource, [&](int column, int row, Graphics::Colour colour) {
+        colour.a = opacity;
         Graphics::draw_ui_rect(x + padding + column * glyph_scale,
                                y + padding + (ResourceGlyphSize - 1 - row) * glyph_scale,
                                glyph_scale, glyph_scale, colour);
     });
+}
+
+inline void draw_battle_loot(ResourceId resource, int x, int y, bool hovered)
+{
+    draw_battle_resource_icon(resource, x, y, BattleLootSquare, hovered);
 }
 
 inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y, int width = 474)

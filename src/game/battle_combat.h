@@ -5,6 +5,7 @@
 namespace Rogu {
 
 struct BattleOffer;
+struct ResourceDefinition;
 class ContentRegistry;
 
 enum class BattleResult { Victory, Defeat, Stalemate };
@@ -30,10 +31,12 @@ public:
     bool enemy_phase() const { return enemies_acting; }
     std::optional<BattleResult> result() const { return battle_result; }
     const CombatStats& player_stats(std::size_t slot) const { return units[slot].stats; }
-    const CombatStats& enemy_stats(std::size_t slot) const { return units[first_enemy + slot].stats; }
+    const CombatStats& enemy_stats(std::size_t slot) const { return units[enemy_actor_index(slot)].stats; }
+    std::size_t enemy_actor_index(std::size_t slot) const { return first_enemy + slot; }
     bool enemy_actor(std::size_t actor) const { return actor >= first_enemy; }
     void step(const ContentRegistry& content);
     const std::optional<BattleStep>& last_action() const { return action; }
+    std::vector<std::vector<ResourceId>> pending_outcomes(const ContentRegistry& content) const;
 
 private:
     struct Unit
@@ -50,7 +53,11 @@ private:
     };
 
     void reset_round();
+    void start_phase();
     void listen(std::size_t actor, ResourceId trigger);
+    bool can_activate(const Activation& activation) const;
+    const ResourceDefinition* executable_outcome(std::optional<ResourceId> resource,
+                                                  const ContentRegistry& content) const;
     bool next_outcome(const ContentRegistry& content);
     void resolve_outcome(std::size_t actor, GridPosition cell, ResourceId resource, int amount);
     bool hit_enemy(std::size_t actor, std::optional<FormationPosition> position, int damage);
@@ -68,7 +75,6 @@ private:
     std::size_t next_attacker = 0;
     int round_number = 1;
     bool enemies_acting = false;
-    bool phase_started = false;
     bool damage_this_round = false;
     std::optional<BattleResult> battle_result;
     std::optional<BattleStep> action;

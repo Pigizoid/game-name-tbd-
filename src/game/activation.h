@@ -26,6 +26,7 @@ public:
     void push(Activation activation);
     bool empty() const;
     std::size_t size() const;
+    const std::deque<Activation>& entries() const { return pending; }
     Activation pop();
     void clear();
 

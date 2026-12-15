@@ -25,6 +25,9 @@ BattleCombat::BattleCombat(const std::vector<std::optional<PetState>>& players, 
     }
     reset_round();
     check_result();
+    if (!battle_result) {
+        start_phase();
+    }
 }
 
 void BattleCombat::reset_round()
@@ -37,6 +40,17 @@ void BattleCombat::reset_round()
                 tile->energy = RoundEnergy;
                 unit.activations_left += 10 * RoundEnergy;
             }
+        }
+    }
+}
+
+void BattleCombat::start_phase()
+{
+    next_attacker = enemies_acting ? first_enemy : 0;
+    const auto end = enemies_acting ? units.size() : first_enemy;
+    for (std::size_t actor = next_attacker; actor < end; ++actor) {
+        if (units[actor].stats.health > 0) {
+            listen(actor, StarterResource::TurnStart);
         }
     }
 }
@@ -149,18 +163,62 @@ void BattleCombat::resolve_outcome(std::size_t actor, GridPosition cell, Resourc
     }
 }
 
+bool BattleCombat::can_activate(const Activation& activation) const
+{
+    const auto& unit = units[activation.pet];
+    const auto& tile = unit.grid.at(activation.tile);
+    return unit.stats.health > 0 && tile && tile->energy > 0 && !tile->stunned &&
+           unit.activations_left > 0;
+}
+
+const ResourceDefinition* BattleCombat::executable_outcome(std::optional<ResourceId> resource,
+                                                            const ContentRegistry& content) const
+{
+    const auto* definition = resource ? content.find_resource(*resource) : nullptr;
+    if (!definition || definition->role != ResourceDefinition::Role::Outcome ||
+        (bloodlust() && definition->round_limited)) {
+        return nullptr;
+    }
+    return definition;
+}
+
+std::vector<std::vector<ResourceId>> BattleCombat::pending_outcomes(const ContentRegistry& content) const
+{
+    std::vector<std::vector<ResourceId>> outcomes(units.size());
+    if (battle_result) {
+        return outcomes;
+    }
+
+    const auto append = [&](const Activation& activation, std::size_t start_socket) {
+        const auto& tile = *units[activation.pet].grid.at(activation.tile);
+        auto& chain = outcomes[activation.pet];
+        for (std::size_t socket = start_socket; socket < tile.sockets.size(); ++socket) {
+            if (const auto* definition = executable_outcome(tile.sockets[socket], content)) {
+                chain.push_back(definition->id);
+            }
+        }
+    };
+    // An activation already in progress finishes even if its tile has spent its last energy.
+    if (current_activation) {
+        append(*current_activation, next_socket);
+    }
+    for (const auto& activation : activations.entries()) {
+        if (can_activate(activation)) {
+            append(activation, 0);
+        }
+    }
+    return outcomes;
+}
+
 bool BattleCombat::next_outcome(const ContentRegistry& content)
 {
     while (current_activation || !activations.empty()) {
         if (!current_activation) {
             const auto candidate = activations.pop();
-            auto& unit = units[candidate.pet];
-            const auto& tile = unit.grid.at(candidate.tile);
-            if (unit.stats.health <= 0 || !tile || tile->energy <= 0 || tile->stunned ||
-                unit.activations_left == 0) {
+            if (!can_activate(candidate)) {
                 continue;
             }
-            --unit.activations_left;
+            --units[candidate.pet].activations_left;
             current_activation = candidate;
             next_socket = 0;
         }
@@ -169,16 +227,14 @@ bool BattleCombat::next_outcome(const ContentRegistry& content)
         const auto cell = current_activation->tile;
         auto& tile = *units[actor].grid.at(cell);
         while (next_socket < tile.sockets.size()) {
-            const auto resource = tile.sockets[next_socket++];
-            const auto* definition = resource ? content.find_resource(*resource) : nullptr;
-            if (!definition || definition->role != ResourceDefinition::Role::Outcome ||
-                (bloodlust() && definition->round_limited)) {
+            const auto* definition = executable_outcome(tile.sockets[next_socket++], content);
+            if (!definition) {
                 continue;
             }
             --tile.energy;
-            resolve_outcome(actor, cell, *resource, definition->amount);
+            resolve_outcome(actor, cell, definition->id, definition->amount);
             const bool frenzy_hit = frenzy() && hit_enemy(actor, front(!enemy_actor(actor)), 1);
-            action = BattleStep{actor, resource, frenzy_hit};
+            action = BattleStep{actor, definition->id, frenzy_hit};
             return true;
         }
         current_activation.reset();
@@ -192,16 +248,6 @@ void BattleCombat::step(const ContentRegistry& content)
         return;
     }
     action.reset();
-    if (!phase_started) {
-        next_attacker = enemies_acting ? first_enemy : 0;
-        const auto end = enemies_acting ? units.size() : first_enemy;
-        for (std::size_t actor = next_attacker; actor < end; ++actor) {
-            if (units[actor].stats.health > 0) {
-                listen(actor, StarterResource::TurnStart);
-            }
-        }
-        phase_started = true;
-    }
 
     if (next_outcome(content)) {
         check_result();
@@ -219,7 +265,6 @@ void BattleCombat::step(const ContentRegistry& content)
         }
     }
 
-    phase_started = false;
     if (!enemies_acting) {
         enemies_acting = true;
     } else if (bloodlust() && !damage_this_round) {
@@ -228,6 +273,9 @@ void BattleCombat::step(const ContentRegistry& content)
         enemies_acting = false;
         ++round_number;
         reset_round();
+    }
+    if (!battle_result) {
+        start_phase();
     }
 }
 

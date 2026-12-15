@@ -1,10 +1,98 @@
 #include "game_state.h"
 
+#include "../content/content_registry.h"
+
 #include <algorithm>
+#include <cassert>
 #include <cstdlib>
+#include <random>
 #include <utility>
 
 namespace Rogu {
+
+namespace {
+
+ResourceId random_resource(const std::vector<ResourceId>& pool, std::mt19937& random)
+{
+    return pool[std::uniform_int_distribution<std::size_t>(0, pool.size() - 1)(random)];
+}
+
+std::vector<ResourceId> roll_loot(const std::vector<ResourceId>& pool, int quantity,
+                                  std::mt19937& random)
+{
+    std::vector<ResourceId> loot;
+    loot.reserve(quantity);
+    for (int i = 0; i < quantity; ++i) {
+        loot.push_back(random_resource(pool, random));
+    }
+    return loot;
+}
+
+PetGrid generate_enemy_grid(const std::vector<ResourceId>& triggers,
+                            const std::vector<ResourceId>& outcomes,
+                            const std::vector<ResourceId>& final_tile_outcomes,
+                            std::mt19937& random)
+{
+    const int width = std::uniform_int_distribution<int>(1, 4)(random);
+    PetGrid grid{width, 1, {}};
+    for (int x = 0; x < width; ++x) {
+        Tile tile{static_cast<TileId>(x + 1)};
+        tile.sockets[0] = random_resource(triggers, random);
+        const auto& tile_outcomes = x + 1 == width ? final_tile_outcomes : outcomes;
+        const int count = std::uniform_int_distribution<int>(1, 3)(random);
+        for (int i = 1; i <= count; ++i) {
+            tile.sockets[i] = random_resource(tile_outcomes, random);
+        }
+        grid.cells.emplace_back(tile);
+    }
+    return grid;
+}
+
+BattleOffer generate_battle_offer(const std::vector<ResourceId>& resource_ids,
+                                  const std::vector<ResourceId>& triggers,
+                                  const std::vector<ResourceId>& outcomes,
+                                  const std::vector<ResourceId>& final_tile_outcomes,
+                                  std::mt19937& random)
+{
+    std::uniform_int_distribution<int> party_size(1, 5);
+    std::uniform_int_distribution<int> health(6, 14);
+    std::uniform_int_distribution<int> attack(1, 4);
+    std::uniform_int_distribution<int> defence(0, 3);
+    std::uniform_int_distribution<int> triangle_count(10, 50);
+    constexpr std::array names{"Slate", "Bristle", "Shard"};
+    std::uniform_int_distribution<std::size_t> enemy_kind(0, names.size() - 1);
+    // +0 through +5, with a mean of 1.42 additional resources.
+    std::discrete_distribution<int> bonus_count{32, 27, 20, 12, 6, 3};
+
+    BattleOffer offer;
+    const int enemies = party_size(random);
+    std::uniform_int_distribution<int> guaranteed_count(std::max(0, 4 - enemies),
+                                                       std::clamp(9 - enemies, 0, 5));
+    for (int i = 0; i < enemies; ++i) {
+        const auto kind = enemy_kind(random);
+        const int hp = health(random);
+        offer.enemies.push_back({names[kind], {hp, hp, attack(random), defence(random)},
+                                 static_cast<std::uint32_t>(random()), triangle_count(random),
+                                 generate_enemy_grid(triggers, outcomes, final_tile_outcomes, random),
+                                 roll_loot(resource_ids, guaranteed_count(random), random),
+                                 roll_loot(resource_ids, bonus_count(random), random)});
+    }
+    const bool has_turn_start = std::any_of(offer.enemies.begin(), offer.enemies.end(),
+        [](const BattleEnemy& enemy) {
+            return std::any_of(enemy.grid.cells.begin(), enemy.grid.cells.end(), [](const auto& tile) {
+                return tile && tile->sockets.front() == StarterResource::TurnStart;
+            });
+        });
+    if (!has_turn_start && std::bernoulli_distribution(0.9)(random)) {
+        auto& enemy = offer.enemies[std::uniform_int_distribution<int>(0, enemies - 1)(random)];
+        auto& tiles = enemy.grid.cells;
+        const auto index = std::uniform_int_distribution<std::size_t>(0, tiles.size() - 1)(random);
+        tiles[index]->sockets.front() = StarterResource::TurnStart;
+    }
+    return offer;
+}
+
+} // namespace
 
 PetState GameState::make_starter_pet()
 {
@@ -28,6 +116,8 @@ void GameState::start_new_run()
     trinkets = {BrassBell};
     activations.clear();
     combat_log.clear();
+    offered_battles.reset();
+    chosen_battle.reset();
 }
 
 const Tile* GameState::tile_at(SocketAddress address) const
@@ -236,6 +326,88 @@ void GameState::return_trinket(std::size_t pet)
     if (const auto trinket = trinket_at({pet, true})) {
         trinkets.push_back(*trinket);
         player_pets[pet]->trinket.reset();
+    }
+}
+
+const std::optional<std::array<BattleOffer, 3>>& GameState::battle_offers() const
+{
+    return offered_battles;
+}
+
+void GameState::prepare_battle_offers(const ContentRegistry& content)
+{
+    if (phase != GamePhase::Craft || offered_battles) {
+        return;
+    }
+    const auto resource_ids = content.resource_ids();
+    std::vector<ResourceId> triggers;
+    std::vector<ResourceId> outcomes;
+    std::vector<ResourceId> final_tile_outcomes;
+    for (auto resource : resource_ids) {
+        const auto* definition = content.find_resource(resource);
+        assert(definition);
+        if (definition->role == ResourceDefinition::Role::Trigger) {
+            triggers.push_back(resource);
+        } else {
+            outcomes.push_back(resource);
+            if (resource != StarterResource::RelayRight) {
+                final_tile_outcomes.push_back(resource);
+            }
+        }
+    }
+    if (triggers.empty() || final_tile_outcomes.empty()) {
+        return;
+    }
+    std::mt19937 random(std::random_device{}());
+    offered_battles = std::array{
+        generate_battle_offer(resource_ids, triggers, outcomes, final_tile_outcomes, random),
+        generate_battle_offer(resource_ids, triggers, outcomes, final_tile_outcomes, random),
+        generate_battle_offer(resource_ids, triggers, outcomes, final_tile_outcomes, random)};
+}
+
+bool GameState::choose_battle(std::size_t index)
+{
+    if (phase != GamePhase::Craft || !offered_battles || index >= offered_battles->size()) {
+        return false;
+    }
+    chosen_battle = index;
+    begin_battle();
+    return true;
+}
+
+const BattleOffer* GameState::current_battle() const
+{
+    return offered_battles && chosen_battle ? &(*offered_battles)[*chosen_battle] : nullptr;
+}
+
+void GameState::finish_battle(bool won)
+{
+    if (phase != GamePhase::Battle) {
+        return;
+    }
+    if (won) {
+        if (const auto* battle = current_battle()) {
+            auto total = resources.size();
+            for (const auto& enemy : battle->enemies) {
+                total += enemy.guaranteed_loot.size() + enemy.bonus_loot.size();
+            }
+            resources.reserve(total);
+            for (const auto& enemy : battle->enemies) {
+                resources.insert(resources.end(), enemy.guaranteed_loot.begin(), enemy.guaranteed_loot.end());
+                resources.insert(resources.end(), enemy.bonus_loot.begin(), enemy.bonus_loot.end());
+            }
+        }
+    }
+    phase = won ? GamePhase::Loot : GamePhase::Finished;
+}
+
+void GameState::advance_area()
+{
+    if (phase == GamePhase::Loot) {
+        ++area;
+        phase = GamePhase::Craft;
+        offered_battles.reset();
+        chosen_battle.reset();
     }
 }
 

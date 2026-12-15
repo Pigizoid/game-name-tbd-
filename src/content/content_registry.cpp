@@ -1,5 +1,6 @@
 #include "content_registry.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace Rogu {
@@ -30,6 +31,17 @@ const ResourceDefinition* ContentRegistry::find_resource(ResourceId id) const
 {
     const auto found = resources.find(id);
     return found == resources.end() ? nullptr : &found->second;
+}
+
+std::vector<ResourceId> ContentRegistry::resource_ids() const
+{
+    std::vector<ResourceId> ids;
+    ids.reserve(resources.size());
+    for (const auto& entry : resources) {
+        ids.push_back(entry.first);
+    }
+    std::sort(ids.begin(), ids.end());
+    return ids;
 }
 
 const TrinketDefinition* ContentRegistry::find_trinket(TrinketId id) const

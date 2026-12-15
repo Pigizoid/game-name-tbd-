@@ -8,6 +8,8 @@
 
 namespace Rogu {
 
+class ContentRegistry;
+
 enum class GamePhase
 {
     Boot,
@@ -47,6 +49,22 @@ struct TrinketLocation
     bool equipped;
 };
 
+struct BattleEnemy
+{
+    const char* name;
+    CombatStats stats;
+    std::uint32_t visual_seed;
+    int triangle_count;
+    PetGrid grid;
+    std::vector<ResourceId> guaranteed_loot;
+    std::vector<ResourceId> bonus_loot;
+};
+
+struct BattleOffer
+{
+    std::vector<BattleEnemy> enemies;
+};
+
 struct GameState
 {
     GamePhase phase = GamePhase::Boot;
@@ -74,11 +92,19 @@ struct GameState
     std::optional<TrinketId> trinket_at(TrinketLocation location) const;
     void equip_trinket(TrinketLocation source, std::size_t pet);
     void return_trinket(std::size_t pet);
+    const std::optional<std::array<BattleOffer, 3>>& battle_offers() const;
+    void prepare_battle_offers(const ContentRegistry& content);
+    bool choose_battle(std::size_t index);
+    const BattleOffer* current_battle() const;
+    void finish_battle(bool won);
+    void advance_area();
     void begin_battle();
     void queue_activation(Activation activation);
     void resolve_pending_activations();
 
 private:
+    std::optional<std::array<BattleOffer, 3>> offered_battles;
+    std::optional<std::size_t> chosen_battle;
     void remove_trailing_team_gaps();
     const Tile* tile_at(SocketAddress address) const;
     Tile* tile_at(SocketAddress address);

@@ -6,7 +6,12 @@ WellScene::WellScene()
     : SharedSceneHelpers("WELL / BUCKET")
 {
     // Button bounds are {x, y, width, height}.
-    add_button("CONFIRM RESOURCES", {260, 520, 280, 60}, SceneId::Craft);
+    add_button("CONFIRM RESOURCES", {260, 520, 280, 60}, SceneId::Craft, SceneAction::None,
+               [](const SceneContext& context) {
+                   if (context.game_state) {
+                       context.game_state->advance_area();
+                   }
+               });
 }
 
 void WellScene::render()

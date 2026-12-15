@@ -5,6 +5,7 @@
 #include <array>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Rogu {
 
@@ -35,6 +36,7 @@ public:
     ContentRegistry();
     void add_resource(ResourceDefinition definition);
     const ResourceDefinition* find_resource(ResourceId id) const;
+    std::vector<ResourceId> resource_ids() const;
     const TrinketDefinition* find_trinket(TrinketId id) const;
     const std::array<CharacterDefinition, 3>& characters() const { return character_definitions; }
 

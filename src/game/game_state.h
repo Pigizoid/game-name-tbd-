@@ -58,6 +58,8 @@ struct BattleEnemy
     PetGrid grid;
     std::vector<ResourceId> guaranteed_loot;
     std::vector<ResourceId> bonus_loot;
+
+    std::vector<ResourceId> used_resources() const;
 };
 
 struct BattleOffer
@@ -103,6 +105,7 @@ struct GameState
     void resolve_pending_activations();
 
 private:
+    void restore_pet_health();
     std::optional<std::array<BattleOffer, 3>> offered_battles;
     std::optional<std::size_t> chosen_battle;
     void remove_trailing_team_gaps();

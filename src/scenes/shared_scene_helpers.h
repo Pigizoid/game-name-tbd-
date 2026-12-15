@@ -47,6 +47,8 @@ protected:
     void draw_buttons() const;
     virtual void draw_button(const char* label, const UiRect& bounds, ButtonState state) const;
     void draw_transition_overlay(SceneTransitionPhase phase, double progress) const;
+    static void draw_workspace_frame(UiRect bounds, double time, Graphics::Colour surface,
+                                     std::optional<UiRect> connected_button = std::nullopt);
 
     const char* scene_title() const { return title; }
     const SceneContext& scene_context() const { return context; }

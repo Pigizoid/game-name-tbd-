@@ -1,5 +1,6 @@
 #include "craft_scene.h"
 
+#include "../presentation/combat_stat_visuals.h"
 #include "../presentation/resource_visuals.h"
 
 #include <algorithm>
@@ -12,7 +13,6 @@ namespace Rogu {
 namespace {
 
 using Graphics::Colour;
-using Graphics::Vec2;
 
 constexpr UiRect Inventory{28, 351, 219, 334};
 constexpr UiRect Details{28, 153, 219, 184};
@@ -113,59 +113,6 @@ void draw_symbol(const ContentRegistry* content, ResourceId resource, int x, int
         fill({x - half_size + column * scale, y - half_size + (ResourceGlyphSize - 1 - row) * scale,
               scale, scale}, colour);
     });
-}
-
-void draw_triangle(Vec2 a, Vec2 b, Vec2 c, Colour colour)
-{
-    std::array<Vec2, 3> points{a, b, c};
-    std::sort(points.begin(), points.end(), [](Vec2 left, Vec2 right) { return left.y < right.y; });
-    const auto [bottom, middle, top] = points;
-    const auto edge_x = [](Vec2 start, Vec2 end, double y) {
-        return start.x + (end.x - start.x) * (y - start.y) / (end.y - start.y);
-    };
-    for (int y = static_cast<int>(std::ceil(bottom.y - 0.5)); y + 0.5 < top.y; ++y) {
-        const double sample_y = y + 0.5;
-        const double left = edge_x(bottom, top, sample_y);
-        const double right = sample_y < middle.y ? edge_x(bottom, middle, sample_y)
-                                                 : edge_x(middle, top, sample_y);
-        const int start = static_cast<int>(std::ceil(std::min(left, right) - 0.5));
-        const int end = static_cast<int>(std::ceil(std::max(left, right) - 0.5));
-        fill({start, y, end - start, 1}, colour);
-    }
-}
-
-void draw_workspace(double time)
-{
-    fill({Workspace.x + 4, Workspace.y - 5, Workspace.width, Workspace.height}, {16, 23, 22});
-    fill(Workspace, {57, 64, 59});
-    static constexpr std::array<Vec2, 4> corners{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
-    constexpr int segments = 12;
-    const auto rim = [](int index) {
-        index %= 4 * segments;
-        const auto first = corners[index / segments];
-        const auto last = corners[(index / segments + 1) % corners.size()];
-        const double t = static_cast<double>(index % segments) / segments;
-        return Vec2{first.x + (last.x - first.x) * t, first.y + (last.y - first.y) * t};
-    };
-    const auto point = [](UiRect bounds, Vec2 unit) {
-        return Vec2{bounds.x + bounds.width * unit.x, bounds.y + bounds.height * unit.y};
-    };
-    const auto inner = [&](int index) {
-        index %= 4 * segments;
-        auto location = point(inset(Workspace, 16), rim(index));
-        location.x += 5.0 * std::sin(time * 1.25 + index * 2.17);
-        location.y += 5.0 * std::sin(time * 1.07 + index * 2.63);
-        return location;
-    };
-    for (int index = 0; index < 4 * segments; ++index) {
-        const Vec2 outer_a = point(Workspace, rim(index));
-        const Vec2 outer_b = point(Workspace, rim(index + 1));
-        const Vec2 inner_a = inner(index);
-        const Vec2 inner_b = inner(index + 1);
-        const int shade = 77 + static_cast<int>(6 * std::sin(index * 2.19 + time * 0.62));
-        draw_triangle(outer_a, outer_b, inner_b, {shade, shade, shade - 1});
-        draw_triangle(outer_a, inner_b, inner_a, {shade - 6, shade - 6, shade - 7});
-    }
 }
 
 struct InventoryStack
@@ -283,12 +230,8 @@ std::string pet_name(const PetState& pet)
 
 void draw_pet_header(const PetState& pet, bool hovering_trinket, bool trinket_held)
 {
-    const auto& stats = pet.stats;
-    const std::string stat_line = "HP " + std::to_string(stats.health) + " OF " +
-        std::to_string(stats.max_health) + "   ATK " + std::to_string(stats.attack) +
-        "   DEF " + std::to_string(stats.defence);
     Graphics::draw_ui_text(301, 623, pet_name(pet).c_str(), Cream, 3);
-    Graphics::draw_ui_text(301, 598, stat_line.c_str(), Muted, 2);
+    draw_combat_stats(301, 597, pet.stats);
     frame(PetTrinket, hovering_trinket ? Gold : Border, {39, 45, 41});
     if (pet.trinket && !trinket_held) {
         draw_trinket(692, 595, 2);
@@ -663,7 +606,7 @@ void CraftScene::render()
     }
     Graphics::draw_ui_text(44, 310, "DETAILS", Gold, 2);
     fill({44, 635, 185, 1}, Border);
-    draw_workspace(border_time);
+    draw_workspace_frame(Workspace, border_time, {57, 64, 59});
 
     if (context.game_state) {
         const auto& state = *context.game_state;

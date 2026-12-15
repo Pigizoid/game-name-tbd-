@@ -1,6 +1,7 @@
 #include "battle_scene.h"
 
 #include "../presentation/battle_visuals.h"
+#include "../presentation/combat_stat_visuals.h"
 
 namespace Rogu {
 
@@ -38,6 +39,7 @@ void BattleScene::render()
             const int x = first + static_cast<int>(i) * spacing;
             draw_battle_enemy(enemy, x, 336, std::min(140, spacing - 8));
             Graphics::draw_ui_text(x - 45, 288, enemy.name, {240, 224, 187}, 2);
+            draw_combat_stats(x - 45, 265, enemy.stats, HealthDisplay::Current, 1);
         }
     }
     draw_buttons();

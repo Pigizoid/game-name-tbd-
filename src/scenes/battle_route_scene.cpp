@@ -1,6 +1,7 @@
 #include "battle_route_scene.h"
 
 #include "../presentation/battle_visuals.h"
+#include "../presentation/combat_stat_visuals.h"
 
 namespace Rogu {
 
@@ -61,43 +62,39 @@ const char* trigger_label(const ResourceDefinition& trigger)
     }
 }
 
-void draw_arrow(int x, int y, Colour colour)
+void draw_enemy_summary(const BattleEnemy& enemy, const ContentRegistry& content)
 {
-    fill({x, y - 1, 10, 2}, colour);
-    draw_enemy_triangle({{{double(x + 7), double(y - 4)}, {double(x + 14), double(y)},
-                          {double(x + 7), double(y + 4)}}}, colour);
-}
+    std::array<std::vector<std::string>, 2> lists;
+    constexpr std::size_t columns = (Actions.width - 24) / 12;
+    for (auto resource : enemy.used_resources()) {
+        const auto* definition = content.find_resource(resource);
+        if (!definition) {
+            continue;
+        }
+        const bool trigger = definition->role == ResourceDefinition::Role::Trigger;
+        auto& lines = lists[trigger ? 0 : 1];
+        const std::string_view label = trigger ? trigger_label(*definition) : definition->name.c_str();
+        if (lines.empty() || lines.back().size() + 2 + label.size() > columns) {
+            lines.emplace_back(label);
+        } else {
+            lines.back() += ", ";
+            lines.back() += label;
+        }
+    }
 
-void draw_actions(const BattleEnemy& enemy, const ContentRegistry& content)
-{
-    const int height = 44 * static_cast<int>(enemy.grid.cells.size()) + 18;
+    const int height = 68 + 18 * static_cast<int>(lists[0].size() + lists[1].size());
     const UiRect popup{Actions.x, Actions.y - height - 4, Actions.width, height};
     frame(popup, Gold, Inset);
     int y = popup.y + popup.height - 25;
-    for (const auto& tile : enemy.grid.cells) {
-        if (!tile || !tile->sockets.front()) {
-            continue;
+    constexpr std::array headings{"TRIGGERS", "ACTIONS"};
+    for (std::size_t i = 0; i < lists.size(); ++i) {
+        Graphics::draw_ui_text(popup.x + 12, y, headings[i], Gold, 2);
+        y -= 23;
+        for (const auto& line : lists[i]) {
+            Graphics::draw_ui_text(popup.x + 12, y, line.c_str(), Cream, 2);
+            y -= 18;
         }
-        const auto* trigger = content.find_resource(*tile->sockets.front());
-        if (!trigger) {
-            continue;
-        }
-        Graphics::draw_ui_text(popup.x + 12, y, trigger_label(*trigger), Gold, 2);
-        std::string outcomes;
-        for (std::size_t i = 1; i < tile->sockets.size(); ++i) {
-            const auto socket = tile->sockets[i];
-            const auto* outcome = socket ? content.find_resource(*socket) : nullptr;
-            if (outcome) {
-                if (!outcomes.empty()) {
-                    outcomes += ", ";
-                }
-                outcomes += outcome->name;
-            }
-        }
-        const int scale = outcomes.size() <= 34 ? 2 : 1;
-        draw_arrow(popup.x + 12, y - 13, Gold);
-        Graphics::draw_ui_text(popup.x + 33, y - 19, outcomes.c_str(), Cream, scale);
-        y -= 44;
+        y -= 8;
     }
 }
 
@@ -105,16 +102,12 @@ void draw_offer(const BattleOffer& offer, std::size_t inspected, const ContentRe
                 int mouse_x, int mouse_y)
 {
     const auto& enemy = offer.enemies[inspected];
-    const auto stats = "HP " + std::to_string(enemy.stats.max_health) +
-                       "   ATK " + std::to_string(enemy.stats.attack) +
-                       "   DEF " + std::to_string(enemy.stats.defence);
     frame({48, 537, 474, 131}, Border, Inset);
     Graphics::draw_ui_text(62, 629, enemy.name, Cream, 3);
-    Graphics::draw_ui_text(62, 601, stats.c_str(), Gold, 2);
+    draw_combat_stats(62, 598, enemy.stats);
     const bool showing_actions = contains(Actions, mouse_x, mouse_y);
     frame(Actions, showing_actions ? Gold : Border, showing_actions ? Selected : Panel);
-    const auto actions = "ACTIONS (" + std::to_string(enemy.grid.cells.size()) + ")";
-    Graphics::draw_ui_text(74, 562, actions.c_str(), Cream, 2);
+    Graphics::draw_ui_text(74, 562, "TRIGGERS AND ACTIONS", Cream, 2);
     Graphics::draw_ui_text(418, 565, "HOVER TO VIEW", Muted, 1);
 
     Graphics::draw_ui_text(48, 509, "ENEMY LINEUP", Muted, 2);
@@ -150,7 +143,7 @@ void draw_offer(const BattleOffer& offer, std::size_t inspected, const ContentRe
         draw_battle_loot_card(*hovered_loot, 48, 138);
     }
     if (showing_actions) {
-        draw_actions(enemy, content);
+        draw_enemy_summary(enemy, content);
     }
 }
 
@@ -167,6 +160,7 @@ void BattleRouteScene::enter(const SceneContext& context)
     selected = inspected_enemy = 0;
     hovered = pressed = -1;
     mouse_x = mouse_y = -1;
+    border_time = 0.0;
     if (context.game_state && context.content) {
         context.game_state->prepare_battle_offers(*context.content);
     }
@@ -175,6 +169,7 @@ void BattleRouteScene::enter(const SceneContext& context)
 SceneOutput BattleRouteScene::update(const SceneInput& input)
 {
     auto* state = scene_context().game_state;
+    border_time += input.delta_time;
     mouse_x = input.mouse_x;
     mouse_y = input.mouse_y;
     hovered = -1;
@@ -226,9 +221,11 @@ void BattleRouteScene::render()
         const auto area = "AREA " + std::to_string(state->area);
         Graphics::draw_ui_text(664, 732, area.c_str(), Gold, 2);
     }
-    frame(Preview, Border, Panel);
+    const bool has_offers = state && state->battle_offers() && context.content;
+    draw_workspace_frame(Preview, border_time, Panel,
+                         has_offers ? std::optional<UiRect>{Controls[selected]} : std::nullopt);
     Graphics::draw_ui_text(562, 661, "BATTLE ROUTES", Gold, 2);
-    if (state && state->battle_offers() && context.content) {
+    if (has_offers) {
         const auto& offers = *state->battle_offers();
         draw_offer(offers[selected], inspected_enemy, *context.content, mouse_x, mouse_y);
         for (std::size_t i = 0; i < offers.size(); ++i) {
@@ -253,11 +250,10 @@ void BattleRouteScene::render()
     frame(Controls[Back], hovered == Back ? Gold : Border,
           pressed == Back && hovered == Back ? Inset : Panel);
     Graphics::draw_ui_text(42, 63, "BACK TO CRAFT", Cream, 2);
-    if (state && state->battle_offers()) {
+    if (has_offers) {
         frame(Controls[Fight], Gold, pressed == Fight && hovered == Fight ? Inset :
               hovered == Fight ? Colour{117, 86, 48} : Selected, 2);
-        Graphics::draw_ui_text(600, 62, "FIGHT", Cream, 3);
-        draw_arrow(715, 71, Gold);
+        Graphics::draw_ui_text(623, 61, "FIGHT", Cream, 3);
     }
 }
 

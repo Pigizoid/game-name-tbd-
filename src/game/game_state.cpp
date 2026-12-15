@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdlib>
 #include <random>
 #include <utility>
@@ -24,6 +25,22 @@ std::vector<ResourceId> roll_loot(const std::vector<ResourceId>& pool, int quant
     loot.reserve(quantity);
     for (int i = 0; i < quantity; ++i) {
         loot.push_back(random_resource(pool, random));
+    }
+    return loot;
+}
+
+std::vector<ResourceId> roll_guaranteed_loot(const std::vector<ResourceId>& pool, int attempts,
+                                             std::mt19937& random)
+{
+    std::vector<ResourceId> loot;
+    loot.reserve(attempts);
+    for (int i = 0; i < attempts; ++i) {
+        const auto resource = random_resource(pool, random);
+        const auto copies = std::count(loot.begin(), loot.end(), resource);
+        // Each accepted copy halves this resource's chance on subsequent rolls.
+        if (copies == 0 || std::bernoulli_distribution(std::ldexp(1.0, -static_cast<int>(copies)))(random)) {
+            loot.push_back(resource);
+        }
     }
     return loot;
 }
@@ -73,9 +90,7 @@ BattleOffer generate_battle_offer(const std::vector<ResourceId>& resource_ids,
         const int hp = health(random);
         offer.enemies.push_back({names[kind], {hp, hp, attack(random), defence(random)},
                                  static_cast<std::uint32_t>(random()), triangle_count(random),
-                                 generate_enemy_grid(triggers, outcomes, final_tile_outcomes, random),
-                                 roll_loot(resource_ids, guaranteed_count(random), random),
-                                 roll_loot(resource_ids, bonus_count(random), random)});
+                                 generate_enemy_grid(triggers, outcomes, final_tile_outcomes, random)});
     }
     const bool has_turn_start = std::any_of(offer.enemies.begin(), offer.enemies.end(),
         [](const BattleEnemy& enemy) {
@@ -89,10 +104,32 @@ BattleOffer generate_battle_offer(const std::vector<ResourceId>& resource_ids,
         const auto index = std::uniform_int_distribution<std::size_t>(0, tiles.size() - 1)(random);
         tiles[index]->sockets.front() = StarterResource::TurnStart;
     }
+    for (auto& enemy : offer.enemies) {
+        enemy.guaranteed_loot = roll_guaranteed_loot(enemy.used_resources(), guaranteed_count(random), random);
+        enemy.bonus_loot = roll_loot(resource_ids, bonus_count(random), random);
+    }
     return offer;
 }
 
 } // namespace
+
+std::vector<ResourceId> BattleEnemy::used_resources() const
+{
+    std::vector<ResourceId> resources;
+    for (const auto& tile : grid.cells) {
+        if (!tile) {
+            continue;
+        }
+        for (auto socket : tile->sockets) {
+            if (socket) {
+                resources.push_back(*socket);
+            }
+        }
+    }
+    std::sort(resources.begin(), resources.end());
+    resources.erase(std::unique(resources.begin(), resources.end()), resources.end());
+    return resources;
+}
 
 PetState GameState::make_starter_pet()
 {
@@ -397,6 +434,7 @@ void GameState::finish_battle(bool won)
                 resources.insert(resources.end(), enemy.bonus_loot.begin(), enemy.bonus_loot.end());
             }
         }
+        restore_pet_health();
     }
     phase = won ? GamePhase::Loot : GamePhase::Finished;
 }
@@ -405,9 +443,22 @@ void GameState::advance_area()
 {
     if (phase == GamePhase::Loot) {
         ++area;
+        restore_pet_health();
         phase = GamePhase::Craft;
         offered_battles.reset();
         chosen_battle.reset();
+    }
+}
+
+void GameState::restore_pet_health()
+{
+    for (auto& pet : player_pets) {
+        if (pet) {
+            pet->stats.health = pet->stats.max_health;
+        }
+    }
+    for (auto& pet : reserve_pets) {
+        pet.stats.health = pet.stats.max_health;
     }
 }
 

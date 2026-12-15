@@ -1,9 +1,57 @@
 #include "shared_scene_helpers.h"
 
+#include "../presentation/ui_shapes.h"
+
 #include <iostream>
 #include <stdexcept>
 
 namespace Rogu {
+
+void SharedSceneHelpers::draw_workspace_frame(UiRect bounds, double time, Graphics::Colour surface,
+                                              std::optional<UiRect> connected_button)
+{
+    using Graphics::Vec2;
+    Graphics::draw_ui_rect(bounds.x + 4, bounds.y - 5, bounds.width, bounds.height, {16, 23, 22});
+    if (connected_button) {
+        const auto& button = *connected_button;
+        const double x = bounds.x + bounds.width;
+        const double y = button.y + button.height / 2.0;
+        const Vec2 base{x - 7, y};
+        const Vec2 tip{double(button.x + 5), y};
+        draw_ui_triangle({x - 7, y + 48}, base, tip, {81, 81, 80});
+        draw_ui_triangle(base, {x - 7, y - 48}, tip, {72, 72, 71});
+    }
+    Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, surface);
+    constexpr std::array<Vec2, 4> corners{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    constexpr int segments = 12;
+    const auto rim = [&](int index) {
+        index %= 4 * segments;
+        const auto first = corners[index / segments];
+        const auto last = corners[(index / segments + 1) % corners.size()];
+        const double t = static_cast<double>(index % segments) / segments;
+        return Vec2{first.x + (last.x - first.x) * t, first.y + (last.y - first.y) * t};
+    };
+    const auto point = [](UiRect area, Vec2 unit) {
+        return Vec2{area.x + area.width * unit.x, area.y + area.height * unit.y};
+    };
+    const UiRect inner_bounds{bounds.x + 16, bounds.y + 16, bounds.width - 32, bounds.height - 32};
+    const auto inner = [&](int index) {
+        index %= 4 * segments;
+        auto location = point(inner_bounds, rim(index));
+        location.x += 5.0 * std::sin(time * 1.25 + index * 2.17);
+        location.y += 5.0 * std::sin(time * 1.07 + index * 2.63);
+        return location;
+    };
+    for (int index = 0; index < 4 * segments; ++index) {
+        const Vec2 outer_a = point(bounds, rim(index));
+        const Vec2 outer_b = point(bounds, rim(index + 1));
+        const Vec2 inner_a = inner(index);
+        const Vec2 inner_b = inner(index + 1);
+        const int shade = 77 + static_cast<int>(6 * std::sin(index * 2.19 + time * 0.62));
+        draw_ui_triangle(outer_a, outer_b, inner_b, {shade, shade, shade - 1});
+        draw_ui_triangle(outer_a, inner_b, inner_a, {shade - 6, shade - 6, shade - 7});
+    }
+}
 
 SharedSceneHelpers::SharedSceneHelpers(const char* scene_title,
                                        std::string_view entry_slug,

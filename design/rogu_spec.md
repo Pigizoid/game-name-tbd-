@@ -265,7 +265,7 @@ Combat is an automated, turn-based system inspired by **Super Auto Pets**.
 
 ### Turn structure
 
-Start of turn: player may do special actions, rearange pet order or use items
+Formation changes, special actions, and any one-time item use happen before combat begins. Once combat starts, rounds resolve automatically. During Battle, the player can change play speed and inspect enemy builds. See the [Battle inputs and outputs inventory](battle_inputs_outputs.md) for the pre-battle handoff and remaining design decisions.
 
 Each combat round currently follows this order:
 
@@ -275,6 +275,13 @@ Each combat round currently follows this order:
 
 Tile energy resets to 100 at the beginning of each new turn. Energy does not reset between individual pet actions or between actions within the same player or enemy phase.
 
+### Play speed and visible chains
+
+- Space individual triggered outcomes with a playback interval. The player can change speed during Battle, including mid-chain. **Stopped** holds advancement. **Slow**, **Normal**, and **Fast** use progressively shorter intervals. **Fastest** has zero interval. The resolution order stays the same at every setting.
+- Show a vertical list of pending resource icons above each pet or enemy with a chain. Add newer icons at the top. Resolve the oldest icon at the bottom, directly above the unit, and move the remaining icons down one slot after each pop. New activations can extend the list while it is draining, and very long lists can grow above the top of the screen.
+- The working interpretation is one icon per pending outcome. A tile with four executable outcomes adds four icons. A tile with fewer outcomes adds the corresponding number. Timing values, icon animations, and other effects can be refined later.
+- Show the current round number during Battle. Current energy can be shown when inspecting a tile if needed.
+
 ### Pet actions and targeting
 
 - All surviving pets can attack.
@@ -283,16 +290,27 @@ Tile energy resets to 100 at the beginning of each new turn. Energy does not res
 - Tiles can add stats, cause effects, and apply buffs or debuffs.
 - Pet innate stats and tile effects both contribute to combat performance.
 
+### Defence and shield
+
+The defence value represents a spendable shield pool. One point of shield is spent for each point of incoming damage it blocks. Any remaining damage reduces HP. For example, 3 shield blocks 3 points of an 8-damage hit, leaving 5 HP damage and 0 shield. A 1-damage hit against 3 shield uses 1 shield and leaves 2.
+
+### Resource round limit
+
+Resources can have a round-limit flag. A flagged resource can contribute its effect during rounds 1 through 10. From round 11 onward, its effect is disabled. Shield generation and health regeneration are candidates because they can let teams continually undo incoming damage. The flag applies to the individual resource, so eligible outcomes on the same tile can still resolve.
+
+The cutoff is independent of tile energy and the per-round activation safeguard. At the cutoff, existing HP and shield carry forward under their ordinary rules. The final list of flagged resources remains open.
+
 ### Enemy actions and targeting
 
 - Enemies normally target the frontmost player pet.
 - Some enemies can bypass the frontline through special effects.
 - Enemy targeting and behaviour are determined by their stats and effect lists.
 
-### Enemy information and hidden construction
+### Enemy information before and during Battle
 
 - Hover an enemy in Battle Select to preview its health, attack, defence, and individual loot. Hover **Triggers and Actions** to see separate lists of its equipped triggers and outcomes. List each resource once.
-- Keep the board layout, resource copy counts, and trigger-to-outcome pairings hidden. The player can see what an enemy can do while the exact sequence remains uncertain.
+- In Battle Select, keep the board layout, resource copy counts, and trigger-to-outcome pairings hidden.
+- Once the Battle scene opens, inspect an enemy by hovering or clicking to see its full tile layout and exact socket contents, including repeated resources and trigger-to-outcome pairings. Players can use this information to understand the current chain and adapt their builds for later encounters. The exact inspection interaction is open.
 
 ### Battle outcomes and pet recovery
 
@@ -517,15 +535,15 @@ These questions remain unresolved or only partially specified.
 
 ### Combat
 
-- What are the exact attack, defence, damage and healing calculations?
+- How is raw damage calculated, can any effects bypass shield, and how does healing work?
+- Which resources have the round-limit flag, and how should the cutoff be communicated during Battle?
 - Do pets have a fixed attack order within the player phase, and what determines that order?
 - When do tile triggers resolve within a pet's action and across the whole player phase?
 - How are buffs, debuffs, stun durations and other status effects timed?
 
 ### Characters, items and progression
 
-- What are the exact rules and limits for pre-battle actions?
-- Are one-time player items used before battle only, or can they be used during battle too?
+- Where do pre-battle actions and one-time items appear in the flow, and what are their limits, costs, and targeting rules?
 - What are the full rules for trinket slots, stacking and duplicate effects?
 - What is the final area and boss cadence?
 - What are the conditions for secret endings and character unlocks?
@@ -537,7 +555,7 @@ The player selects a character who owns a team of pets. Each pet has innate comb
 
 The run proceeds through repeated areas. Each area contains a craft phase, an event, a battle, loot collection and a well interaction. At the well, the player chooses which resources to retain in a limited-capacity bucket for the next craft phase. At each location choice, the player selects one of three options of the same location type.
 
-Before battle, the player can scout three stable offers by comparing enemy stats, triggers, outcomes, and previewed drops. The player can return to Craft to adjust the team before committing. The planned combat system resolves automatically in alternating player and enemy phases. Position affects targeting and pet interactions, and character-specific actions and one-time items remain under design. Victory awards the previewed drops and hidden bonuses and restores pets to full health. Losing occurs when all player pets are defeated.
+Before battle, the player can scout three stable offers by comparing enemy stats, triggers, outcomes, and previewed drops. The player can return to Craft to adjust the team before committing. Combat resolves automatically in alternating player and enemy phases. During Battle, players can inspect full enemy builds and change how quickly individual outcomes resolve. Position affects targeting and pet interactions, and character-specific actions and one-time items remain under design. Victory awards the previewed drops and hidden bonuses and restores pets to full health. Losing occurs when all player pets are defeated.
 
 The run grows harder over time, may feature bosses every few areas, and may end around Area 20 before offering endless mode. Secret endings and achievement-based unlocks are possible. The design avoids grind-based meta currency.
 

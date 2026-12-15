@@ -29,27 +29,55 @@ constexpr int DividerTop = Arena.y + Arena.height - 44;
 constexpr UiRect Inspector{482, 481, 278, 135};
 constexpr UiRect CloseInspector{728, 586, 22, 21};
 constexpr double PopDuration = 0.10;
+constexpr double InactivePopDuration = 0.24;
+constexpr double BurstDuration = 0.23;
+constexpr double FlashDuration = 0.22;
+
+int chain_icon_size(int slot_width)
+{
+    return std::min(28, slot_width - 6);
+}
+
+struct UnitBody
+{
+    UiRect bounds;
+    int slot_width;
+
+    int chain_bottom() const { return bounds.y + bounds.height + 8; }
+    Graphics::Vec2 centre() const
+    {
+        return {bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0};
+    }
+    Graphics::Vec2 chain_origin() const
+    {
+        return {centre().x, chain_bottom() + chain_icon_size(slot_width) / 2.0};
+    }
+};
 
 struct ChainDisplay
 {
     std::vector<std::vector<ResourceId>> outcomes;
     std::optional<BattleStep> last_action;
     double pop_time_left;
+    double pop_fade_duration;
     int screen_height;
+    std::optional<std::size_t> flash_target;
+    double flash_time_left;
 
     void draw(std::size_t actor, int centre, int bottom, int slot_width) const
     {
         if (actor >= outcomes.size() || slot_width < 22) {
             return;
         }
-        const int size = std::min(28, slot_width - 6);
+        const int size = chain_icon_size(slot_width);
         const int stride = size + 4;
         const int left = centre - size / 2;
-        const bool popping = pop_time_left > 0.0 && last_action &&
-                             last_action->actor == actor && last_action->outcome;
-        const double remaining = popping ? pop_time_left / PopDuration : 0.0;
+        const bool popping = pop_time_left > 0.0 && last_action && last_action->actor == actor;
+        const double remaining = popping ? std::min(1.0, pop_time_left / pop_fade_duration) : 0.0;
         if (popping) {
-            draw_battle_resource_icon(*last_action->outcome, left, bottom, size, true, remaining);
+            const auto frame = last_action->inaction == BattleInaction::None
+                                   ? BattleIconFrame::Highlighted : BattleIconFrame::Inactive;
+            draw_battle_resource_icon(last_action->resource, left, bottom, size, frame, remaining);
         }
         int y = bottom + static_cast<int>(std::lround(stride * remaining));
         bool next = true;
@@ -57,7 +85,8 @@ struct ChainDisplay
             if (y >= screen_height) {
                 break;
             }
-            draw_battle_resource_icon(resource, left, y, size, next && !popping);
+            draw_battle_resource_icon(resource, left, y, size,
+                                      next && !popping ? BattleIconFrame::Highlighted : BattleIconFrame::Normal);
             y += stride;
             next = false;
         }
@@ -73,6 +102,10 @@ struct SpeedControl
 constexpr std::array<SpeedControl, 5> Speeds{{
     {"STOPPED", 0.0}, {"SLOW", 0.70}, {"NORMAL", 0.32}, {"FAST", 0.12}, {"FASTEST", 0.0}
 }};
+constexpr std::size_t FastSpeed = 3;
+constexpr std::size_t FastPopsPerIncrease = 25;
+constexpr double FastRateIncrease = 1.10;
+constexpr int StepsPerFrame = 256;
 
 UiRect speed_control(std::size_t index)
 {
@@ -82,6 +115,25 @@ UiRect speed_control(std::size_t index)
 void fill(UiRect bounds, Colour colour)
 {
     Graphics::draw_ui_rect(bounds.x, bounds.y, bounds.width, bounds.height, colour);
+}
+
+void draw_hit_flash(const UnitBody& body, std::size_t actor, const ChainDisplay& chains)
+{
+    if (actor != chains.flash_target || chains.flash_time_left <= 0.0) {
+        return;
+    }
+    const auto& bounds = body.bounds;
+    constexpr int padding = 5;
+    constexpr int stroke = 2;
+    const UiRect halo{bounds.x - padding, bounds.y - padding, bounds.width + 2 * padding,
+                      bounds.height + 2 * padding};
+    const double strength = chains.flash_time_left / FlashDuration;
+    const Colour edge{Gold.r, Gold.g, Gold.b, strength};
+    fill(halo, {Gold.r, Gold.g, Gold.b, strength * 0.20});
+    fill({halo.x, halo.y, halo.width, stroke}, edge);
+    fill({halo.x, halo.y + halo.height - stroke, halo.width, stroke}, edge);
+    fill({halo.x, halo.y + stroke, stroke, halo.height - 2 * stroke}, edge);
+    fill({halo.x + halo.width - stroke, halo.y + stroke, stroke, halo.height - 2 * stroke}, edge);
 }
 
 bool contains(UiRect bounds, int x, int y)
@@ -186,28 +238,47 @@ void draw_unit_stats(int centre, int spacing, const char* name, const CombatStat
     }
 }
 
+int player_spacing(const GameState& state)
+{
+    const auto slots = std::max(state.team_capacity, state.player_pets.size());
+    const int right = CentreLine - FormationGap;
+    return (right - LeftEdge) / static_cast<int>(std::max<std::size_t>(1, slots));
+}
+
+int player_centre(std::size_t slot, int spacing)
+{
+    return CentreLine - FormationGap - spacing / 2 - static_cast<int>(slot) * spacing;
+}
+
+UnitBody player_body(const PetGrid& grid, int centre, int spacing)
+{
+    const int size = std::max(0, std::min(104, spacing - 12));
+    const int step = grid_step(grid, {0, 0, size, size});
+    const int width = grid.width * step;
+    return {{centre - width / 2, Ground + 7, width, grid.height * step}, spacing};
+}
+
 void draw_player_formation(const GameState& state, const BattleCombat& combat,
                            const ChainDisplay& chains)
 {
     const auto slots = std::max(state.team_capacity, state.player_pets.size());
-    const int right = CentreLine - FormationGap;
-    const int spacing = (right - LeftEdge) / static_cast<int>(std::max<std::size_t>(1, slots));
+    const int spacing = player_spacing(state);
     if (spacing <= 0) {
         return;
     }
     for (std::size_t index = 0; index < slots; ++index) {
-        const int centre = right - spacing / 2 - static_cast<int>(index) * spacing;
+        const int centre = player_centre(index, spacing);
         const auto* pet = state.pet_at(index);
         const bool alive = pet && combat.player_stats(index).health > 0;
         draw_platform(centre, std::min(112, std::max(1, spacing - 8)), alive);
         if (!pet) {
             continue;
         }
+        const auto body = player_body(pet->grid, centre, spacing);
+        draw_hit_flash(body, index, chains);
         if (alive) {
-            const int board_size = std::min(104, spacing - 12);
-            const UiRect board{centre - board_size / 2, Ground + 7, board_size, board_size};
-            draw_battle_grid(pet->grid, board);
-            chains.draw(index, centre, board.y + grid_step(pet->grid, board) * pet->grid.height + 8, spacing);
+            draw_battle_grid(pet->grid, body.bounds);
+            chains.draw(index, centre, body.chain_bottom(), spacing);
         }
         const std::string name = pet->id == 1 ? "STARTER PET" : "PET " + std::to_string(pet->id);
         draw_unit_stats(centre, spacing, name.c_str(), combat.player_stats(index), alive ? Cream : Muted);
@@ -226,6 +297,28 @@ UiRect enemy_slot(const BattleOffer& battle, std::size_t index)
     return {left + static_cast<int>(index) * spacing, Ground - 118, spacing, 214};
 }
 
+UnitBody enemy_body(UiRect slot)
+{
+    const int size = std::max(0, std::min(88, slot.width - 8));
+    return {{slot.x + slot.width / 2 - size / 2, Ground + 5, size, size}, slot.width};
+}
+
+std::optional<UnitBody> body_for_actor(const GameState& state, const BattleCombat& combat,
+                                      std::size_t actor)
+{
+    if (combat.enemy_actor(actor)) {
+        const auto* battle = state.current_battle();
+        const auto slot = actor - combat.enemy_actor_index(0);
+        if (battle && slot < battle->enemies.size()) {
+            return enemy_body(enemy_slot(*battle, slot));
+        }
+    } else if (const auto* pet = state.pet_at(actor)) {
+        const int spacing = player_spacing(state);
+        return player_body(pet->grid, player_centre(actor, spacing), spacing);
+    }
+    return {};
+}
+
 void draw_enemy_formation(const BattleOffer& battle, const BattleCombat& combat,
                           const ChainDisplay& chains,
                           std::optional<std::size_t> hovered,
@@ -240,10 +333,12 @@ void draw_enemy_formation(const BattleOffer& battle, const BattleCombat& combat,
         draw_platform(centre, slot.width - 8, alive, highlighted);
         if (occupied) {
             const auto& enemy = battle.enemies[index];
+            const auto body = enemy_body(slot);
+            const auto actor = combat.enemy_actor_index(index);
+            draw_hit_flash(body, actor, chains);
             if (alive) {
-                const int size = std::min(88, slot.width - 8);
-                draw_battle_enemy(enemy, centre, Ground + 5, size);
-                chains.draw(combat.enemy_actor_index(index), centre, Ground + 13 + size, slot.width);
+                draw_battle_enemy(enemy, centre, Ground + 5, body.bounds.width);
+                chains.draw(actor, centre, body.chain_bottom(), slot.width);
             }
             draw_unit_stats(centre, slot.width, enemy.name, combat.enemy_stats(index),
                             highlighted ? Gold : alive ? Cream : Muted);
@@ -281,6 +376,21 @@ const char* result_label(BattleResult result)
     case BattleResult::Stalemate: return "STALEMATE";
     }
     return "";
+}
+
+const char* inaction_label(BattleInaction inaction)
+{
+    switch (inaction) {
+    case BattleInaction::FullHealth: return "FULL HP";
+    case BattleInaction::NoTarget: return "NO TARGET";
+    case BattleInaction::ZeroAttack: return "ZERO ATTACK";
+    case BattleInaction::NoLinkedTile: return "NO TILE TO THE RIGHT";
+    case BattleInaction::LinkedTileUnavailable: return "LINKED TILE DISABLED";
+    case BattleInaction::NoLinkedOutcomes: return "NO LINKED OUTCOMES";
+    case BattleInaction::NoEffect: return "NO EFFECT";
+    case BattleInaction::None: return nullptr;
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -334,7 +444,9 @@ SceneOutput BattleScene::update(const SceneInput& input)
         }
         if (pressed_speed && pressed_speed == hovered_speed && speed != *pressed_speed) {
             speed = *pressed_speed;
-            step_time = 0.0;
+            if (speed == FastSpeed) {
+                fast_pops = 0;
+            }
         }
         pressed_enemy.reset();
         pressed_speed.reset();
@@ -346,6 +458,13 @@ SceneOutput BattleScene::update(const SceneInput& input)
         return {};
     }
     pop_time_left = std::max(0.0, pop_time_left - input.delta_time);
+    flash_time_left = std::max(0.0, flash_time_left - input.delta_time);
+    for (auto& burst : bursts) {
+        burst.time_left -= input.delta_time;
+    }
+    bursts.erase(std::remove_if(bursts.begin(), bursts.end(), [](const PopBurst& burst) {
+        return burst.time_left <= 0.0;
+    }), bursts.end());
     if (const auto result = combat->result()) {
         result_time += input.delta_time;
         if (result_time >= 1.0) {
@@ -360,16 +479,46 @@ SceneOutput BattleScene::update(const SceneInput& input)
     if (interval == 0.0) {
         // Leave time to process input even when a long chain has no playback delay.
         pop_time_left = 0.0;
-        for (int step = 0; step < 256 && !combat->result(); ++step) {
+        flash_time_left = 0.0;
+        bursts.clear();
+        step_progress = 0.0;
+        for (int step = 0; step < StepsPerFrame && !combat->result(); ++step) {
             combat->step(*content);
         }
     } else {
-        step_time += input.delta_time;
-        if (step_time >= interval) {
+        const bool fast = speed == FastSpeed;
+        double remaining_time = input.delta_time;
+        const int step_limit = fast ? StepsPerFrame : 1;
+        for (int step = 0; step < step_limit && !combat->result(); ++step) {
+            const double time_scale = fast ? std::pow(1.0 / FastRateIncrease, fast_pops / FastPopsPerIncrease)
+                                           : 1.0;
+            const double step_interval = interval * time_scale;
+            const double time_to_step = step_interval * (1.0 - step_progress);
+            if (remaining_time < time_to_step) {
+                step_progress += remaining_time / step_interval;
+                break;
+            }
+            remaining_time -= time_to_step;
+            const auto arriving = combat->pending_impact();
             combat->step(*content);
-            const auto& action = combat->last_action();
-            pop_time_left = action && action->outcome ? PopDuration : 0.0;
-            step_time = 0.0;
+            step_progress = 0.0;
+            if (arriving) {
+                flash_target = arriving->target;
+                flash_time_left = FlashDuration;
+            } else if (const auto& action = combat->last_action()) {
+                if (fast) {
+                    ++fast_pops;
+                }
+                pop_fade_duration = PopDuration * time_scale;
+                pop_time_left = action->inaction == BattleInaction::None
+                                    ? pop_fade_duration
+                                    : std::min(InactivePopDuration * time_scale, step_interval);
+                const auto body = body_for_actor(*state, *combat, action->actor);
+                const auto* visual = find_resource_visual(action->resource);
+                if (body && visual) {
+                    bursts.push_back({body->chain_origin(), body->bounds, visual->colour, BurstDuration});
+                }
+            }
         }
     }
     return {};
@@ -405,9 +554,10 @@ void BattleScene::render()
 
     if (state && combat) {
         const auto* content = scene_context().content;
-        const ChainDisplay chains{content ? combat->pending_outcomes(*content) :
+        const ChainDisplay chains{content ? combat->pending_chain(*content) :
                                            std::vector<std::vector<ResourceId>>{},
-                                  combat->last_action(), pop_time_left, height};
+                                  combat->last_action(), pop_time_left, pop_fade_duration,
+                                  height, flash_target, flash_time_left};
         draw_player_formation(*state, *combat, chains);
         if (const auto* battle = state->current_battle()) {
             draw_enemy_formation(*battle, *combat, chains, hovered_enemy, inspected_enemy);
@@ -415,6 +565,26 @@ void BattleScene::render()
                 draw_enemy_inspector(battle->enemies[*inspected_enemy], content, mouse_x, mouse_y);
             } else if (!battle->enemies.empty()) {
                 centred_text((CentreLine + RightEdge) / 2, 610, "CLICK AN ENEMY TO INSPECT", Muted, 1);
+            }
+        }
+        constexpr std::array<Graphics::Vec2, 5> landing_points{{
+            {0.27, 0.42}, {0.38, 0.54}, {0.50, 0.65}, {0.63, 0.51}, {0.73, 0.42}
+        }};
+        for (const auto& burst : bursts) {
+            const double opacity = burst.time_left / BurstDuration;
+            for (std::size_t i = 0; i < landing_points.size(); ++i) {
+                const auto point = landing_points[i];
+                const Graphics::Vec2 end{burst.body.x + burst.body.width * point.x,
+                                         burst.body.y + burst.body.height * point.y};
+                SceneParticle{burst.origin, end, burst.colour, i % 2 == 0 ? 3 : 4}.draw(1.0 - opacity, opacity);
+            }
+        }
+        if (const auto& impact = combat->pending_impact()) {
+            const auto source = body_for_actor(*state, *combat, impact->actor);
+            const auto target = body_for_actor(*state, *combat, impact->target);
+            if (source && target) {
+                SceneParticle{source->chain_origin(), target->centre(), Gold, 12,
+                              SceneParticleShape::Cube}.draw(step_progress);
             }
         }
         const auto area = "AREA " + std::to_string(state->area);
@@ -429,13 +599,18 @@ void BattleScene::render()
         if (const auto result = combat->result()) {
             centred_text(width / 2, 116, result_label(*result), Gold, 2);
         } else if (const auto& action = combat->last_action()) {
-            const auto* resource = content && action->outcome ? content->find_resource(*action->outcome) : nullptr;
+            const auto* resource = content ? content->find_resource(action->resource) : nullptr;
             std::string detail = combat->enemy_actor(action->actor) ? "ENEMY  " : "TEAM  ";
-            detail += resource ? resource->name : "ATTACK";
+            detail += resource ? resource->name : "RESOURCE";
+            const auto* reason = inaction_label(action->inaction);
+            if (reason) {
+                detail += "  ";
+                detail += reason;
+            }
             if (action->frenzy_hit) {
                 detail += "  1 FRENZY DAMAGE";
             }
-            centred_text(width / 2, 116, detail, Cream, 2);
+            centred_text(width / 2, 116, detail, reason ? InactiveOutcomeColour : Cream, 2);
         }
     }
 

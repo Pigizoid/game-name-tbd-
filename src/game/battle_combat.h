@@ -9,12 +9,27 @@ struct ResourceDefinition;
 class ContentRegistry;
 
 enum class BattleResult { Victory, Defeat, Stalemate };
+enum class BattleImpactKind { Damage, Healing, Shield, Frenzy };
+enum class BattleInaction
+{
+    None, FullHealth, NoTarget, ZeroAttack, NoLinkedTile, LinkedTileUnavailable, NoLinkedOutcomes, NoEffect
+};
 
 struct BattleStep
 {
     std::size_t actor;
-    std::optional<ResourceId> outcome;
+    ResourceId resource;
+    bool trigger = false;
     bool frenzy_hit = false;
+    BattleInaction inaction = BattleInaction::None;
+};
+
+struct BattleImpact
+{
+    std::size_t actor;
+    std::size_t target;
+    BattleImpactKind kind;
+    int amount;
 };
 
 class BattleCombat
@@ -36,7 +51,8 @@ public:
     bool enemy_actor(std::size_t actor) const { return actor >= first_enemy; }
     void step(const ContentRegistry& content);
     const std::optional<BattleStep>& last_action() const { return action; }
-    std::vector<std::vector<ResourceId>> pending_outcomes(const ContentRegistry& content) const;
+    const std::optional<BattleImpact>& pending_impact() const { return impact; }
+    std::vector<std::vector<ResourceId>> pending_chain(const ContentRegistry& content) const;
 
 private:
     struct Unit
@@ -54,14 +70,19 @@ private:
 
     void reset_round();
     void start_phase();
+    bool queue_next_phase_actor();
     void listen(std::size_t actor, ResourceId trigger);
     bool can_activate(const Activation& activation) const;
     const ResourceDefinition* executable_outcome(std::optional<ResourceId> resource,
                                                   const ContentRegistry& content) const;
     bool next_outcome(const ContentRegistry& content);
-    void resolve_outcome(std::size_t actor, GridPosition cell, ResourceId resource, int amount);
-    bool hit_enemy(std::size_t actor, std::optional<FormationPosition> position, int damage);
-    void heal_unit(FormationPosition position, int amount);
+    BattleInaction resolve_outcome(std::size_t actor, GridPosition cell, const ResourceDefinition& resource,
+                                   const ContentRegistry& content);
+    bool hit_enemy(std::size_t actor, std::optional<FormationPosition> position, int damage,
+                   BattleImpactKind kind = BattleImpactKind::Damage);
+    BattleInaction heal_unit(std::size_t actor, FormationPosition position, int amount);
+    void queue_frenzy_hit();
+    void land_impact();
     FormationPosition position_of(std::size_t actor) const;
     std::optional<std::size_t> living_unit_at(FormationPosition position) const;
     std::optional<FormationPosition> front(bool enemy) const;
@@ -72,12 +93,13 @@ private:
     ActivationQueue activations;
     std::optional<Activation> current_activation;
     std::size_t next_socket = 0;
-    std::size_t next_attacker = 0;
+    std::size_t next_phase_actor = 0;
     int round_number = 1;
     bool enemies_acting = false;
     bool damage_this_round = false;
     std::optional<BattleResult> battle_result;
     std::optional<BattleStep> action;
+    std::optional<BattleImpact> impact;
 };
 
 } // namespace Rogu

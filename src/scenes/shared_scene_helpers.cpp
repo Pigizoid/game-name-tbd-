@@ -7,6 +7,35 @@
 
 namespace Rogu {
 
+void SceneParticle::draw(double progress, double opacity) const
+{
+    const double x = origin.x + (destination.x - origin.x) * progress;
+    const double y = origin.y + (destination.y - origin.y) * progress;
+    auto face = colour;
+    face.a *= opacity;
+    if (shape == SceneParticleShape::Square) {
+        Graphics::draw_ui_rect(static_cast<int>(std::lround(x)) - size / 2,
+                               static_cast<int>(std::lround(y)) - size / 2,
+                               size, size, face);
+        return;
+    }
+
+    const double half = size / 2.0;
+    const Graphics::Vec2 peak{x, y + half}, left{x - half, y + half / 2},
+                         right{x + half, y + half / 2}, centre{x, y},
+                         base{x, y - half}, lower_left{x - half, y - half / 2},
+                         lower_right{x + half, y - half / 2};
+    const Graphics::Colour light{std::min(255, face.r + 28), std::min(255, face.g + 37),
+                                std::min(255, face.b + 45), face.a};
+    const Graphics::Colour shade{face.r * 3 / 4, face.g * 3 / 4, face.b * 3 / 4, face.a};
+    draw_ui_triangle(peak, left, centre, light);
+    draw_ui_triangle(peak, centre, right, light);
+    draw_ui_triangle(left, centre, base, face);
+    draw_ui_triangle(left, base, lower_left, face);
+    draw_ui_triangle(centre, right, base, shade);
+    draw_ui_triangle(right, lower_right, base, shade);
+}
+
 void SharedSceneHelpers::draw_workspace_frame(UiRect bounds, double time, Graphics::Colour surface,
                                               std::optional<UiRect> connected_button)
 {

@@ -44,7 +44,7 @@ Targets are defined by outcome resources rather than by a separate targeting res
 - A tile can contain up to **four resource sockets**.
 - All four sockets are interchangeable; there are no fixed socket roles.
 - Any combination of trigger and outcome resources can be placed on a tile.
-- Multiple triggers use **OR logic**: when any one of the tile's trigger conditions occurs, the tile activates.
+- Each matching trigger socket queues one activation. Two copies of the same trigger can both activate on the same event.
 - Multiple outcomes all execute when the tile activates.
 - Outcomes execute in socket order.
 - Tiles are the primary programmable units of a pet's engine.
@@ -132,8 +132,7 @@ The grid defines spatial relationships between tiles, but tiles do not need to b
 - **Triggers** define when a tile activates.
 - **Outcomes** define what happens when a tile activates.
 - A tile has up to four interchangeable resource sockets and can contain any combination of triggers and outcomes. (including less than four)
-- Multiple triggers behave as an OR gate. Any matching trigger event activates the tile.
-- Every matching event can cause a separate activation. For example, if a tile listens for both an attack and damage, two attacks and one damage event can cause three activations in the same turn.
+- Every matching trigger socket queues a separate activation. For example, two First Light sockets queue two activations at the start of the unit's phase. A tile with First Light and Recoil can activate from either event.
 - All outcomes on an activation execute, in socket order.
 - Outcome resources define their own targets. Targeting is not a separate resource category.
 
@@ -234,6 +233,7 @@ Items, events and other effects may also increase a pet's available grid capacit
 Formation is inspired by **Super Auto Pets**.
 
 - Pets occupy slots in the player's formation. In Craft, moving a pet to an empty slot or returning it to reserve can leave a gap. Reordering across occupied slots preserves existing gaps.
+- In Craft, each row runs from right to left, with the frontmost slot on the right of the first row to match Battle.
 - Position affects which pet is targeted by enemies.
 - Front-positioned pets are normally attacked first.
 - Some enemy effects can bypass the front line.
@@ -269,23 +269,28 @@ Formation changes, special actions, and any one-time item use happen before comb
 
 Each combat round currently follows this order:
 
-1. **Player phase:** All surviving player pets act.
-2. **Enemy phase:** All surviving enemies act.
-3. Once all enemy attacks and actions are finished, the turn ends and the next turn begins.
+1. **Player phase.** In formation order, queue First Light for one surviving player pet at a time. Finish its chain, including impacts and reactions from either side, before queuing the next pet's First Light.
+2. **Enemy phase.** Follow the same turn order for surviving enemies.
+3. Once both sides finish their scheduled turns and the battle queue is empty, the next round begins.
+
+Reactions enter the current chain and leave the reacting unit's scheduled First Light turn available.
 
 Tile energy resets to 100 at the beginning of each new turn. Energy does not reset between individual pet actions or between actions within the same player or enemy phase.
 
 ### Play speed and visible chains
 
 - Space individual triggered outcomes with a playback interval. The player can change speed during Battle, including mid-chain. **Stopped** holds advancement. **Slow**, **Normal**, and **Fast** use progressively shorter intervals. **Fastest** has zero interval. The resolution order stays the same at every setting.
+- Switching into **Fast** starts it at its base rate. Every 25 trigger or outcome pops in that stretch of Fast multiply the playback rate by 1.10. The shorter interval also speeds up gold-cube flights. Cube landings and phase changes do not count as pops.
 - Show a vertical list of pending resource icons above each pet or enemy with a chain. Add newer icons at the top. Resolve the oldest icon at the bottom, directly above the unit, and move the remaining icons down one slot after each pop. New activations can extend the list while it is draining, and very long lists can grow above the top of the screen.
-- The working interpretation is one icon per pending outcome. A tile with four executable outcomes adds four icons. A tile with fewer outcomes adds the corresponding number. Timing values, icon animations, and other effects can be refined later.
+- Show the resource that triggered a tile as a queued icon. When it pops, replace it with the tile's eligible outcomes in socket order. Direct activations such as Relay Right reveal the destination tile's outcomes directly. Each pop emits a short burst in the resource's colour.
+- Stat effects launch a gold cube from the pop to the affected unit. The flight takes one playback interval at any distance. Stats update, the recipient flashes gold, and resulting triggers join the queue on impact. Stopped holds a flight in place. Fastest applies impacts without a travel delay.
+- When an outcome has no effect, show a red border on its popping icon and give the reason in the action readout. An outcome that has no primary impact still contributes its Frenzy hit.
 - Show the current round number during Battle. Current energy can be shown when inspecting a tile if needed.
 
 ### Pet actions and targeting
 
-- All surviving pets can attack.
-- By default, a pet attacks the first enemy.
+- Attacks come from tile outcomes and Frenzy. Both sides' attack stats supply damage to outcomes such as Strike.
+- Strike defaults to the opposing frontmost surviving unit.
 - A pet's tile effects or other special rules can specify a different target or action.
 - Tiles can add stats, cause effects, and apply buffs or debuffs.
 - Pet innate stats and tile effects both contribute to combat performance.
@@ -293,6 +298,8 @@ Tile energy resets to 100 at the beginning of each new turn. Energy does not res
 ### Defence and shield
 
 The defence value represents a spendable shield pool. One point of shield is spent for each point of incoming damage it blocks. Any remaining damage reduces HP. For example, 3 shield blocks 3 points of an 8-damage hit, leaving 5 HP damage and 0 shield. A 1-damage hit against 3 shield uses 1 shield and leaves 2.
+
+Recoil listens for a hit that the unit survives, including hits fully absorbed by shield.
 
 ### Bloodlust and the resource round limit
 
@@ -421,7 +428,7 @@ No separate scenes are planned for pet formation, battle results, pet discovery,
 
 ### Current progression prototype
 
-Battle resolves the active formations automatically and sends the player to Loot on victory or Game Over on defeat. In this prototype, each side queues its First Light activations before its basic attacks. Recoil queues when a surviving unit loses HP. Strike uses the unit's attack, Guard grants 1 shield, and Mend restores 1 HP. During Frenzy, the bonus hit resolves after the outcome, using the frontmost opponent at that moment. In Bloodlust, Guard and Mend are skipped without a pop or energy cost. A Bloodlust round with no damage or shield spent currently ends the battle as a stalemate and sends the player to Game Over.
+Battle resolves the active formations automatically and sends the player to Loot on victory or Game Over on defeat. Strike uses the unit's attack, Guard grants 1 shield, and Mend restores 1 HP. During Frenzy, the bonus hit resolves after the outcome, using the frontmost opponent at that moment. In Bloodlust, Guard and Mend are skipped without a pop or energy cost. A Bloodlust round with no damage or shield spent currently ends the battle as a stalemate and sends the player to Game Over.
 
 The event screens use placeholder choices for navigation. Confirming the Well advances the area, resets its battle offers, and returns to Craft. Event rewards and bucket capacity and retention rules remain planned.
 
@@ -545,8 +552,7 @@ These questions remain unresolved or only partially specified.
 
 - How is raw damage calculated, can any effects bypass shield, and how does healing work?
 - Which resources have the round-limit flag, and how should the cutoff be communicated during Battle?
-- Do pets have a fixed attack order within the player phase, and what determines that order?
-- When do tile triggers resolve within a pet's action and across the whole player phase?
+- Should effects be able to change the order in which pets queue their phase-start triggers?
 - How are buffs, debuffs, stun durations and other status effects timed?
 
 ### Characters, items and progression
@@ -559,7 +565,7 @@ These questions remain unresolved or only partially specified.
 
 ## 14. Current Working Model
 
-The player selects a character who owns a team of pets. Each pet has innate combat stats and a distinctive grid layout, with capacity generally averaging around five cells for Common pets and ten for Rare pets. The player constructs each pet's engine by arranging resources across its tiles. Each tile has up to four interchangeable sockets containing trigger and/or outcome resources. Triggers use OR logic, and every matching event can cause an activation. All outcomes execute in socket order. Outcomes define their own targets and can directly activate other tiles through spatial relationships, including diagonals. Direct activations are processed through a FIFO queue, and can bypass the target tile's own triggers. Tiles have a 100-energy baseline per turn; outcomes cost energy, energy can be transferred between tiles, and temporary overflow or negative energy is allowed. A pet-wide safeguard limits runaway activation chains. Trinkets provide passive effects and may modify pets or their engines.
+The player selects a character who owns a team of pets. Each pet has innate combat stats and a distinctive grid layout, with capacity generally averaging around five cells for Common pets and ten for Rare pets. The player constructs each pet's engine by arranging resources across its tiles. Each tile has up to four interchangeable sockets containing trigger and/or outcome resources. An event queues one activation per matching trigger socket. All outcomes execute in socket order. Outcomes define their own targets and can directly activate other tiles through spatial relationships, including diagonals. Direct activations are processed through a FIFO queue, and can bypass the target tile's own triggers. Tiles have a 100-energy baseline per turn; outcomes cost energy, energy can be transferred between tiles, and temporary overflow or negative energy is allowed. A pet-wide safeguard limits runaway activation chains. Trinkets provide passive effects and may modify pets or their engines.
 
 The run proceeds through repeated areas. Each area contains a craft phase, an event, a battle, loot collection and a well interaction. At the well, the player chooses which resources to retain in a limited-capacity bucket for the next craft phase. At each location choice, the player selects one of three options of the same location type.
 

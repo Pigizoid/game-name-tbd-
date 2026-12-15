@@ -11,7 +11,7 @@ ContentRegistry::ContentRegistry()
     add_resource({StarterResource::TurnStart, "First Light", Role::Trigger,
                   "Activates this tile at the start of the turn."});
     add_resource({StarterResource::WhenHit, "Recoil", Role::Trigger,
-                  "Activates this tile when this pet takes damage."});
+                  "Activates this tile when this unit survives a hit, even if shield blocks it."});
     add_resource({StarterResource::Strike, "Strike", Role::Outcome,
                   "Deals this unit's attack damage to the opposing front unit."});
     add_resource({StarterResource::Guard, "Guard", Role::Outcome,

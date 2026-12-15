@@ -17,6 +17,19 @@ struct UiRect
     int height;
 };
 
+enum class SceneParticleShape { Square, Cube };
+
+struct SceneParticle
+{
+    Graphics::Vec2 origin;
+    Graphics::Vec2 destination;
+    Graphics::Colour colour;
+    int size;
+    SceneParticleShape shape = SceneParticleShape::Square;
+
+    void draw(double progress, double opacity = 1.0) const;
+};
+
 class SharedSceneHelpers : public Scene
 {
 public:

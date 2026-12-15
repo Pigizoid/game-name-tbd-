@@ -14,14 +14,18 @@ namespace Rogu {
 
 inline constexpr int BattleLootSquare = 46;
 inline constexpr int BattleLootStep = BattleLootSquare + 10;
+inline constexpr Graphics::Colour InactiveOutcomeColour{239, 104, 97};
+enum class BattleIconFrame { Normal, Highlighted, Inactive };
 
 inline void draw_battle_resource_icon(ResourceId resource, int x, int y, int size,
-                                     bool highlighted, double opacity = 1.0)
+                                     BattleIconFrame frame, double opacity = 1.0)
 {
     const int glyph_scale = size >= 22 ? 2 : 1;
     const int padding = (size - ResourceGlyphSize * glyph_scale) / 2;
-    const auto border = highlighted ? Graphics::Colour{221, 170, 98, opacity}
-                                    : Graphics::Colour{88, 105, 95, opacity};
+    auto border = frame == BattleIconFrame::Inactive ? InactiveOutcomeColour :
+                  frame == BattleIconFrame::Highlighted ? Graphics::Colour{221, 170, 98} :
+                  Graphics::Colour{88, 105, 95};
+    border.a = opacity;
     // Draw the rim separately so a fading icon's dark interior stays the same opacity.
     Graphics::draw_ui_rect(x, y, size, 1, border);
     Graphics::draw_ui_rect(x, y + size - 1, size, 1, border);
@@ -38,7 +42,8 @@ inline void draw_battle_resource_icon(ResourceId resource, int x, int y, int siz
 
 inline void draw_battle_loot(ResourceId resource, int x, int y, bool hovered)
 {
-    draw_battle_resource_icon(resource, x, y, BattleLootSquare, hovered);
+    draw_battle_resource_icon(resource, x, y, BattleLootSquare,
+                              hovered ? BattleIconFrame::Highlighted : BattleIconFrame::Normal);
 }
 
 inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y, int width = 474)

@@ -35,21 +35,27 @@ inline constexpr ResourceVisual ResourceVisuals[] = {
         "..XXXXXXX", ".X.....X.", "......X..", ".....X...", "....X...."}}
 };
 
+inline const ResourceVisual* find_resource_visual(ResourceId id)
+{
+    for (const auto& visual : ResourceVisuals) {
+        if (visual.id == id) {
+            return &visual;
+        }
+    }
+    return nullptr;
+}
+
 template <typename DrawPixel>
 void draw_resource_pixels(ResourceId id, DrawPixel draw_pixel)
 {
-    for (const auto& visual : ResourceVisuals) {
-        if (visual.id != id) {
-            continue;
-        }
+    if (const auto* visual = find_resource_visual(id)) {
         for (int y = 0; y < ResourceGlyphSize; ++y) {
             for (int x = 0; x < ResourceGlyphSize; ++x) {
-                if (visual.pixels[y][x] == 'X') {
-                    draw_pixel(x, y, visual.colour);
+                if (visual->pixels[y][x] == 'X') {
+                    draw_pixel(x, y, visual->colour);
                 }
             }
         }
-        return;
     }
 }
 

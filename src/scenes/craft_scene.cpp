@@ -363,12 +363,13 @@ UiRect team_card(std::size_t size, std::size_t index)
     const auto rows = (size + columns - 1) / columns;
     const auto row = index / columns;
     const auto row_size = std::min(columns, size - row * columns);
+    const auto column = row_size - 1 - index % columns;
     const int step_x = std::max(1, TeamArea.width / static_cast<int>(columns));
     const int step_y = std::max(1, TeamArea.height / static_cast<int>(rows));
     const int width = std::max(1, std::min(140, step_x - 8));
     const int height = std::max(1, std::min(203, step_y - 8));
     return {BoardCentreX - static_cast<int>(row_size) * step_x / 2 +
-                static_cast<int>(index % columns) * step_x + (step_x - width) / 2,
+                static_cast<int>(column) * step_x + (step_x - width) / 2,
             TeamArea.y + TeamArea.height / 2 + static_cast<int>(rows) * step_y / 2 -
                 (static_cast<int>(row) + 1) * step_y + (step_y - height) / 2,
             width, height};

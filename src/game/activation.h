@@ -18,6 +18,7 @@ struct Activation
     PetId pet = 0;
     GridPosition tile;
     ActivationCause cause = ActivationCause::Direct;
+    std::optional<ResourceId> trigger;
 };
 
 class ActivationQueue

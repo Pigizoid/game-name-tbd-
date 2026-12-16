@@ -2,11 +2,13 @@
 
 #include "../presentation/combat_stat_visuals.h"
 #include "../presentation/resource_visuals.h"
+#include "../presentation/ui_shapes.h"
 
 #include <algorithm>
 #include <cmath>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace Rogu {
 
@@ -17,10 +19,20 @@ using Graphics::Colour;
 constexpr UiRect Inventory{28, 351, 219, 334};
 constexpr UiRect Details{28, 153, 219, 184};
 constexpr UiRect Workspace{268, 153, 504, 532};
-constexpr UiRect TeamArea{300, 230, 440, 316};
-constexpr UiRect BoardArea{320, 183, 400, 344};
-constexpr UiRect ClosePet{704, 618, 35, 35};
-constexpr UiRect PetTrinket{661, 581, 63, 28};
+constexpr UiRect TeamArea{300, 230, 440, 300};
+constexpr UiRect BoardArea{320, 214, 400, 313};
+constexpr UiRect DescriptionCard{278, 532, 480, 144};
+constexpr UiRect UnpinCard{662, 541, 82, 22};
+constexpr UiRect PreviousDescription{556, 541, 44, 22};
+constexpr UiRect NextDescription{608, 541, 44, 22};
+constexpr int DescriptionPadding = 20;
+constexpr int HoverTextReserve = 18;
+constexpr int DescriptionScale = 2;
+constexpr std::size_t DescriptionColumns = (DescriptionCard.width - 2 * DescriptionPadding - HoverTextReserve) /
+                                            (6 * DescriptionScale);
+constexpr std::size_t DescriptionRows = 4;
+constexpr UiRect ClosePet{724, 486, 35, 35};
+constexpr UiRect PetTrinket{681, 176, 63, 28};
 constexpr UiRect PreviousPage{44, 359, 54, 24};
 constexpr UiRect NextPage{175, 359, 54, 24};
 constexpr std::size_t PageSize = 12;
@@ -32,6 +44,7 @@ constexpr Colour Border{103, 110, 96};
 constexpr Colour TileFace{14, 17, 17};
 constexpr Colour Highlight{103, 111, 108};
 constexpr Colour Replace{238, 100, 82};
+constexpr Colour CardFace{29, 39, 35};
 
 bool contains(UiRect bounds, int x, int y)
 {
@@ -80,6 +93,111 @@ void paragraph(int x, int y, std::string_view text, Colour colour)
         line += word;
     }
     Graphics::draw_ui_text(x, y, line.c_str(), colour, 2);
+}
+
+struct ItemDescription
+{
+    std::string_view name;
+    std::string_view role;
+    std::string_view body;
+};
+
+std::optional<ItemDescription> item_description(const ContentRegistry* content, std::uint32_t id, bool trinket)
+{
+    if (!content) {
+        return std::nullopt;
+    }
+    if (trinket) {
+        if (const auto* item = content->find_trinket(id)) {
+            return ItemDescription{item->name, "TRINKET", item->description};
+        }
+    } else if (const auto* item = content->find_resource(id)) {
+        const auto role = item->role == ResourceDefinition::Role::Trigger ? "TRIGGER" : "OUTCOME";
+        return ItemDescription{item->name, role, item->description};
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> description_lines(std::string_view text)
+{
+    std::istringstream words{std::string(text)};
+    std::vector<std::string> lines;
+    std::string word;
+    std::string line;
+    while (words >> word) {
+        if (!line.empty() && line.size() + 1 + word.size() > DescriptionColumns) {
+            lines.push_back(std::move(line));
+            line.clear();
+        }
+        if (!line.empty()) {
+            line += ' ';
+        }
+        std::size_t offset = 0;
+        while (word.size() - offset > DescriptionColumns) {
+            lines.push_back(word.substr(offset, DescriptionColumns));
+            offset += DescriptionColumns;
+        }
+        line.append(word, offset, std::string::npos);
+    }
+    if (!line.empty()) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
+void draw_card_frame(UiRect bounds, double hover_time, double sway_time)
+{
+    constexpr double SettleSeconds = 0.30;
+    const double t = std::min(1.0, hover_time / SettleSeconds);
+    const double settle = t * t * (3.0 - 2.0 * t);
+    const double yaw = (0.105 * (1.0 - settle)) + 0.012 * settle * std::sin(sway_time * 1.5);
+    const double pitch = 0.015 * settle * std::sin(sway_time * 1.1);
+    const double centre_x = bounds.x + bounds.width / 2.0;
+    const double centre_y = bounds.y + bounds.height / 2.0;
+    const auto project = [&](double x, double y) {
+        constexpr double FocalLength = 430.0;
+        const double depth = x * std::sin(yaw) - y * std::sin(pitch) + 29.0 * (1.0 - settle);
+        const double scale = FocalLength / (FocalLength + depth);
+        return Graphics::Vec2{centre_x + x * std::cos(yaw) * scale, centre_y + y * std::cos(pitch) * scale};
+    };
+    const auto surface = [&](int inset, Graphics::Vec2 offset, Colour colour) {
+        const double x = bounds.width / 2.0 - inset;
+        const double y = bounds.height / 2.0 - inset;
+        const auto corner = [&](double px, double py) {
+            auto point = project(px, py);
+            return Graphics::Vec2{point.x + offset.x, point.y + offset.y};
+        };
+        const auto bottom_left = corner(-x, -y);
+        const auto top_left = corner(-x, y);
+        const auto top_right = corner(x, y);
+        const auto bottom_right = corner(x, -y);
+        draw_ui_triangle(bottom_left, top_left, top_right, colour);
+        draw_ui_triangle(bottom_left, top_right, bottom_right, colour);
+    };
+    surface(0, {5, -6 - 1.5 * std::sin(sway_time * 1.1)}, {13, 19, 16, 0.62});
+    surface(0, {0, 0}, Gold);
+    surface(2, {0, 0}, CardFace);
+}
+
+void draw_item_description(const ItemDescription& item, const std::vector<std::string>& lines,
+                           std::size_t page, bool pinned)
+{
+    constexpr int x = DescriptionCard.x + DescriptionPadding;
+    constexpr int top = DescriptionCard.y + DescriptionCard.height;
+    const std::string title = item.name.size() <= DescriptionColumns ? std::string(item.name) :
+                              std::string(item.name.substr(0, DescriptionColumns - 3)) + "...";
+    Graphics::draw_ui_text(x, top - 27, title.c_str(), Cream, 2);
+    Graphics::draw_ui_text(x, top - 40, item.role.data(), Gold, 1);
+    const auto start = page * DescriptionRows;
+    const auto end = std::min(lines.size(), start + DescriptionRows);
+    for (std::size_t i = start; i < end; ++i) {
+        Graphics::draw_ui_text(x, top - 56 - 18 * static_cast<int>(i - start), lines[i].c_str(), Cream, 2);
+    }
+    if (!pinned) {
+        Graphics::draw_ui_text(x, DescriptionCard.y + 12,
+                               lines.size() > DescriptionRows ? "CLICK ITEM TO READ MORE" : "CLICK ITEM TO PIN",
+                               Muted, 1);
+    }
 }
 
 void draw_badge(int x, int y, int radius, bool trigger)
@@ -158,7 +276,7 @@ int tile_step(const PetGrid& grid, UiRect area)
     return std::max(1, std::min({154, area.width / grid.width, area.height / grid.height}));
 }
 
-UiRect tile_bounds(const PetGrid& grid, GridPosition cell, UiRect area = BoardArea)
+UiRect tile_bounds(const PetGrid& grid, GridPosition cell, UiRect area)
 {
     const int step = tile_step(grid, area);
     const int gap = step / 18;
@@ -195,7 +313,7 @@ BoardHit hit_board(const GameState& state, std::size_t pet, int x, int y)
     for (int row = 0; row < grid.height; ++row) {
         for (int column = 0; column < grid.width; ++column) {
             const GridPosition cell{column, row};
-            const auto bounds = tile_bounds(grid, cell);
+            const auto bounds = tile_bounds(grid, cell, BoardArea);
             if (!grid.at(cell) || !contains(bounds, x, y)) {
                 continue;
             }
@@ -208,8 +326,8 @@ BoardHit hit_board(const GameState& state, std::size_t pet, int x, int y)
         }
     }
     // Gaps inside the board are invalid sockets, not a drag-off removal.
-    const auto top_left = tile_bounds(grid, {0, 0});
-    const auto bottom_right = tile_bounds(grid, {grid.width - 1, grid.height - 1});
+    const auto top_left = tile_bounds(grid, {0, 0}, BoardArea);
+    const auto bottom_right = tile_bounds(grid, {grid.width - 1, grid.height - 1}, BoardArea);
     const UiRect board{top_left.x, bottom_right.y, bottom_right.x + bottom_right.width - top_left.x,
                        top_left.y + top_left.height - bottom_right.y};
     return {contains(board, x, y), std::nullopt};
@@ -232,14 +350,17 @@ void draw_pet_header(const PetState& pet, bool hovering_trinket, bool trinket_he
 {
     Graphics::draw_ui_text(301, 623, pet_name(pet).c_str(), Cream, 3);
     draw_combat_stats(301, 597, pet.stats);
+    fill({301, 562, 438, 1}, Border);
+
+    constexpr int trinket_x = PetTrinket.x + PetTrinket.width / 2;
+    constexpr int trinket_y = PetTrinket.y + PetTrinket.height / 2;
     frame(PetTrinket, hovering_trinket ? Gold : Border, {39, 45, 41});
     if (pet.trinket && !trinket_held) {
-        draw_trinket(692, 595, 2);
+        draw_trinket(trinket_x, trinket_y, 2);
     } else {
-        centered_text(692, 592, "-", Muted, 1);
+        centered_text(trinket_x, trinket_y - 3, "-", Muted, 1);
     }
-    centered_text(692, 568, "TRINKET", Muted, 1);
-    fill({301, 562, 438, 1}, Border);
+    centered_text(trinket_x, PetTrinket.y - 13, "TRINKET", Muted, 1);
 }
 
 void draw_pet_body(const PetGrid& grid, UiRect area)
@@ -467,6 +588,7 @@ void CraftScene::enter(const SceneContext& context)
     mouse_x = mouse_y = -1;
     held_item.reset();
     dragging = false;
+    preview_started.reset();
 }
 
 SceneOutput CraftScene::update(const SceneInput& input)
@@ -477,6 +599,23 @@ SceneOutput CraftScene::update(const SceneInput& input)
     auto* state = scene_context().game_state;
     if (!state) {
         return SharedSceneHelpers::update(input);
+    }
+    if (pinned_item && !held_item && input.left_mouse_pressed) {
+        if (contains(UnpinCard, mouse_x, mouse_y)) {
+            pinned_item.reset();
+            return {};
+        }
+        if (contains(PreviousDescription, mouse_x, mouse_y) && description_page > 0) {
+            --description_page;
+            return {};
+        }
+        if (contains(NextDescription, mouse_x, mouse_y)) {
+            const auto item = item_description(scene_context().content, pinned_item->id, pinned_item->trinket);
+            if (item && (description_page + 1) * DescriptionRows < description_lines(item->body).size()) {
+                ++description_page;
+            }
+            return {};
+        }
     }
     if (focused_pet && (!opening_pet || zoom < 1.0)) {
         zoom = std::clamp(zoom + (opening_pet ? 1.0 : -1.0) * input.delta_time / 0.24, 0.0, 1.0);
@@ -558,11 +697,19 @@ SceneOutput CraftScene::update(const SceneInput& input)
                 focused_pet = pet->index;
                 opening_pet = true;
             }
-        } else if (dragging) {
+        } else if (!dragging) {
+            const auto* resource = std::get_if<ResourceLocation>(&*held_item);
+            const auto* trinket = std::get_if<TrinketLocation>(&*held_item);
+            const auto id = resource ? state->resource_at(*resource) : state->trinket_at(*trinket);
+            if (id && item_description(scene_context().content, *id, trinket != nullptr)) {
+                pinned_item = PinnedItem{*id, trinket != nullptr};
+                description_page = 0;
+            }
+        } else {
             if (const auto* resource = std::get_if<ResourceLocation>(&*held_item)) {
                 if (board.socket) {
                     state->drop_resource(*resource, *board.socket);
-                } else if (!board.over_tile) {
+                } else if (!board.over_tile && !(pinned_item && contains(DescriptionCard, mouse_x, mouse_y))) {
                     if (const auto* origin = std::get_if<SocketAddress>(resource)) {
                         state->return_resource(*origin);
                     }
@@ -673,8 +820,6 @@ void CraftScene::render()
             if (settled) {
                 const bool holding = trinket && trinket->equipped && trinket->index == *focused_pet;
                 draw_pet_header(*selected, contains(PetTrinket, mouse_x, mouse_y), holding);
-                frame(ClosePet, contains(ClosePet, mouse_x, mouse_y) ? Gold : Border, {28, 38, 34});
-                centered_text(721, 629, "X", Cream, 2);
             }
         }
 
@@ -695,19 +840,7 @@ void CraftScene::render()
                    contains(card_trinket(team_card(team_slots(state), *field)), mouse_x, mouse_y)) {
             gear = state.trinket_at({*field, true});
         }
-        const auto* info = examined && context.content ? context.content->find_resource(*examined) : nullptr;
-        const auto* gear_info = gear && context.content ? context.content->find_trinket(*gear) : nullptr;
-        if (info) {
-            Graphics::draw_ui_text(44, 272, info->name.c_str(), Cream, 2);
-            const bool trigger = info->role == ResourceDefinition::Role::Trigger;
-            Graphics::draw_ui_text(44, 250, trigger ? "TRIGGER" : "OUTCOME", Gold, 1);
-            paragraph(44, 232, info->description, Muted);
-            Graphics::draw_ui_text(44, 166, "EFFECTS INACTIVE", Muted, 1);
-        } else if (gear_info) {
-            Graphics::draw_ui_text(44, 272, gear_info->name, Cream, 2);
-            paragraph(44, 232, gear_info->description, Muted);
-            Graphics::draw_ui_text(44, 166, "EFFECTS INACTIVE", Muted, 1);
-        } else if (inventory == CraftInventory::Pets) {
+        if (inventory == CraftInventory::Pets) {
             if (hovered) {
                 const auto& stored = state.reserve_pets[*hovered];
                 Graphics::draw_ui_text(44, 272, pet_name(stored).c_str(), Cream, 2);
@@ -720,11 +853,47 @@ void CraftScene::render()
         } else if (inventory == CraftInventory::Trinkets) {
             paragraph(44, 269, "Drag a trinket onto a pet or its trinket slot.", Muted);
         } else {
-            paragraph(44, 269, "Hover a resource to read its effect.", Muted);
+            paragraph(44, 279, "Hover a resource to read its effect.", Muted);
             if (editing) {
                 paragraph(44, 193, "Drag into a socket to place.", Cream);
             }
         }
+
+        const auto description = pinned_item ? item_description(context.content, pinned_item->id, pinned_item->trinket) :
+                                 examined ? item_description(context.content, *examined, false) :
+                                 gear ? item_description(context.content, *gear, true) : std::nullopt;
+        if (description && !pinned_item) {
+            if (!preview_started) {
+                preview_started = border_time;
+            }
+            draw_card_frame(DescriptionCard, border_time - *preview_started, border_time);
+            draw_item_description(*description, description_lines(description->body), 0, false);
+        } else {
+            preview_started.reset();
+        }
+
+        if (description && pinned_item) {
+            const auto lines = description_lines(description->body);
+            const auto last = lines.empty() ? 0 : (lines.size() - 1) / DescriptionRows;
+            const auto page = std::min(description_page, last);
+            frame(DescriptionCard, Gold, CardFace, 2);
+            draw_item_description(*description, lines, page, true);
+            const auto control = [&](UiRect bounds, const char* label, bool enabled) {
+                const bool hover = enabled && contains(bounds, mouse_x, mouse_y);
+                frame(bounds, hover ? Gold : Border, hover ? Colour{62, 55, 40} : CardFace);
+                centered_text(bounds.x + bounds.width / 2, bounds.y + 8, label, enabled ? Cream : Muted, 1);
+            };
+            control(UnpinCard, "UNPIN", true);
+            if (last > 0) {
+                control(PreviousDescription, "PREV", page > 0);
+                control(NextDescription, "NEXT", page < last);
+            }
+        }
+        if (settled) {
+            frame(ClosePet, contains(ClosePet, mouse_x, mouse_y) ? Gold : Border, {28, 38, 34});
+            centered_text(ClosePet.x + ClosePet.width / 2, ClosePet.y + 11, "X", Cream, 2);
+        }
+
         if (active) {
             if (drop && drop->replaced) {
                 centered_text(BoardCentreX, 183, "DROP TO REPLACE", Replace, 2);

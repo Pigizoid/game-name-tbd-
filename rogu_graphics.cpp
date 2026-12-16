@@ -5156,7 +5156,7 @@ namespace Graphics {
 
         // Small built-in 5x7 font for prototype UI labels. This keeps title
         // screen text in the framebuffer and avoids coupling game UI to GDI.
-        static const char* glyphs[44][7] = {
+        static const char* glyphs[46][7] = {
             {"01110", "10001", "10001", "11111", "10001", "10001", "10001"}, // A
             {"11110", "10001", "10001", "11110", "10001", "10001", "11110"}, // B
             {"01111", "10000", "10000", "10000", "10000", "10000", "01111"}, // C
@@ -5200,7 +5200,9 @@ namespace Graphics {
             {"00000", "00000", "00000", "00000", "00000", "00100", "00100"}, // ,
             {"00000", "00000", "00000", "01110", "00000", "00000", "00000"}, // -
             {"00000", "00100", "00100", "11111", "00100", "00100", "00000"}, // +
-            {"00001", "00001", "00010", "00100", "01000", "10000", "10000"}  // /
+            {"00001", "00001", "00010", "00100", "01000", "10000", "10000"}, // /
+            {"00000", "00000", "00000", "00000", "00000", "00100", "00100"}, // .
+            {"00100", "00100", "01000", "00000", "00000", "00000", "00000"}  // apostrophe
         };
 
         for (int character_index = 0; text[character_index] != '\0'; ++character_index) {
@@ -5229,6 +5231,10 @@ namespace Graphics {
                 glyph_index = 42;
             } else if (character == '/') {
                 glyph_index = 43;
+            } else if (character == '.') {
+                glyph_index = 44;
+            } else if (character == '\'') {
+                glyph_index = 45;
             }
             if (glyph_index < 0) {
                 continue;

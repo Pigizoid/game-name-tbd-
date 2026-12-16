@@ -16,6 +16,12 @@ public:
 
 private:
     using DragItem = std::variant<ResourceLocation, PetLocation, TrinketLocation>;
+    struct PinnedItem
+    {
+        std::uint32_t id;
+        bool trinket;
+    };
+
     void draw_button(const char* label, const UiRect& bounds, ButtonState state) const override;
 
     int mouse_x = -1;
@@ -30,6 +36,9 @@ private:
     bool opening_pet = false;
     std::optional<DragItem> held_item;
     bool dragging = false;
+    std::optional<double> preview_started;
+    std::optional<PinnedItem> pinned_item;
+    std::size_t description_page = 0;
 };
 
 } // namespace Rogu

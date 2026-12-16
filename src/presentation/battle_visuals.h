@@ -9,6 +9,8 @@
 #include <cmath>
 #include <random>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace Rogu {
 
@@ -46,35 +48,88 @@ inline void draw_battle_loot(ResourceId resource, int x, int y, bool hovered)
                               hovered ? BattleIconFrame::Highlighted : BattleIconFrame::Normal);
 }
 
-inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y, int width = 474)
+inline void draw_battle_loot_card(const ResourceDefinition& item, int x, int y, int width = 474,
+                                  int height = 74)
 {
     constexpr Graphics::Colour Cream{240, 224, 187};
     constexpr Graphics::Colour Gold{221, 170, 98};
     constexpr Graphics::Colour Muted{169, 181, 164};
-    Graphics::draw_ui_rect(x, y, width, 74, Gold);
-    Graphics::draw_ui_rect(x + 1, y + 1, width - 2, 72, {27, 35, 33});
-    Graphics::draw_ui_text(x + 12, y + 51, item.name.c_str(), Cream, 2);
+    const bool expanded = height > 74;
+    const int border = expanded ? 2 : 1;
+    const int top = y + height;
+    Graphics::draw_ui_rect(x, y, width, height, Gold);
+    Graphics::draw_ui_rect(x + border, y + border, width - 2 * border, height - 2 * border, {27, 35, 33});
     const char* role = item.role == ResourceDefinition::Role::Trigger ? "TRIGGER" : "OUTCOME";
-    Graphics::draw_ui_text(x + width - 64, y + 53, role, Gold, 1);
-    const int description_scale = width < 474 ? 1 : 2;
-    const int line_height = description_scale == 1 ? 10 : 17;
-    const auto columns = static_cast<std::size_t>((width - 30) / (6 * description_scale));
-    std::istringstream words(item.description);
-    std::string word;
-    std::string line;
-    int text_y = y + 29;
-    while (words >> word) {
-        if (!line.empty() && line.size() + 1 + word.size() > columns) {
-            Graphics::draw_ui_text(x + 12, text_y, line.c_str(), Muted, description_scale);
-            text_y -= line_height;
-            line.clear();
+    if (expanded) {
+        draw_battle_resource_icon(item.id, x + 20, top - 64, 46, BattleIconFrame::Highlighted);
+        const auto max_name = static_cast<std::size_t>((width - 212) / 18);
+        const auto name = item.name.size() <= max_name ? item.name : item.name.substr(0, max_name - 3) + "...";
+        Graphics::draw_ui_text(x + 84, top - 51, name.c_str(), Cream, 3);
+        Graphics::draw_ui_text(x + width - 116, top - 48, role, Gold, 2);
+        Graphics::draw_ui_rect(x + 20, top - 77, width - 40, 1, {88, 105, 95});
+    } else {
+        Graphics::draw_ui_text(x + 12, top - 23, item.name.c_str(), Cream, 2);
+        Graphics::draw_ui_text(x + width - 64, top - 21, role, Gold, 1);
+    }
+
+    const int padding = expanded ? 20 : 12;
+    const int first_baseline = expanded ? top - 105 : y + 29;
+    const auto wrap = [&](std::size_t columns) {
+        std::istringstream words(item.description);
+        std::vector<std::string> lines;
+        std::string word;
+        std::string line;
+        while (words >> word) {
+            if (!line.empty() && line.size() + 1 + word.size() > columns) {
+                lines.push_back(std::move(line));
+                line.clear();
+            }
+            if (!line.empty()) {
+                line += ' ';
+            }
+            std::size_t offset = 0;
+            while (word.size() - offset > columns) {
+                lines.push_back(word.substr(offset, columns));
+                offset += columns;
+            }
+            line.append(word, offset, std::string::npos);
         }
         if (!line.empty()) {
-            line += ' ';
+            lines.push_back(std::move(line));
         }
-        line += word;
+        return lines;
+    };
+    const auto line_spacing = [](int scale) { return 7 * scale + (scale == 3 ? 4 : 3); };
+    int scale = expanded ? 3 : width < 474 ? 1 : 2;
+    const int bottom = y + padding / 2;
+    const int text_width = width - (expanded ? 2 * padding : 30);
+    auto columns = static_cast<std::size_t>(text_width / (6 * scale));
+    auto lines = wrap(columns);
+    while (expanded && scale > 1 && !lines.empty() &&
+           first_baseline - static_cast<int>(lines.size() - 1) * line_spacing(scale) < bottom) {
+        --scale;
+        columns = static_cast<std::size_t>(text_width / (6 * scale));
+        lines = wrap(columns);
     }
-    Graphics::draw_ui_text(x + 12, text_y, line.c_str(), Muted, description_scale);
+    const auto visible_lines = static_cast<std::size_t>(1 + (first_baseline - bottom) / line_spacing(scale));
+    if (expanded && lines.size() > visible_lines) {
+        lines.resize(visible_lines);
+        auto& last = lines.back();
+        last.resize(std::min(last.size(), columns - 3));
+        last += "...";
+    } else if (expanded && lines.size() > 1 && lines.back().size() < columns / 3 &&
+               lines.back().find(' ') == std::string::npos) {
+        auto& previous = lines[lines.size() - 2];
+        const auto split = previous.rfind(' ');
+        if (split != std::string::npos && previous.size() - split + lines.back().size() <= columns) {
+            lines.back().insert(0, previous.substr(split + 1) + ' ');
+            previous.resize(split);
+        }
+    }
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        Graphics::draw_ui_text(x + padding, first_baseline - static_cast<int>(i) * line_spacing(scale),
+                               lines[i].c_str(), expanded ? Cream : Muted, scale);
+    }
 }
 
 inline void draw_battle_enemy(const BattleEnemy& enemy, int x, int y, int size)

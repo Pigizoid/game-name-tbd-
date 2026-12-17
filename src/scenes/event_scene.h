@@ -8,6 +8,7 @@ class EventScene final : public SharedSceneHelpers
 {
 public:
     EventScene();
+    SceneOutput update(const SceneInput& input) override;
     void render() override;
 };
 

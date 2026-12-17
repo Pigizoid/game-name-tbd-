@@ -31,6 +31,17 @@ enum class CharacterId : std::uint32_t
     Scout = 3
 };
 
+enum class EventId : std::uint32_t
+{
+    Trader = 1, ScrapHeap, TollTroll, Storehouse, Stones,
+    Kennel, Burrow, Den, Trail, Rest,
+    Workshop, Cabinet, Toymaker, Quarry, Pawnshop,
+    Campsite, WatchTower, ArmsDealer, WarBanner, Musket,
+    Library, RoundTable, Anvil, Spare, Kiln,
+    ClockTower, Ritual, BigBucket, House, Book,
+    Salon, Mines, Cemetery, Shop, PetShop
+};
+
 struct GridPosition
 {
     int x = 0;

@@ -185,6 +185,8 @@ void GameState::start_new_run()
     active_combat.reset();
     offered_battles.reset();
     chosen_battle.reset();
+    offered_events.reset();
+    chosen_event.reset();
 }
 
 const Tile* GameState::tile_at(SocketAddress address) const
@@ -470,15 +472,65 @@ void GameState::finish_battle(bool won)
     phase = won ? GamePhase::Loot : GamePhase::Finished;
 }
 
+void GameState::prepare_event_offers(const ContentRegistry& content)
+{
+    if (phase != GamePhase::Loot || offered_events) {
+        return;
+    }
+
+    auto candidates = content.events();
+    EventOffers offers{};
+    if (candidates.size() < offers.size()) {
+        return;
+    }
+
+    constexpr int common_weight = 4;
+    constexpr int rare_weight = 1;
+    std::mt19937 random(std::random_device{}());
+    for (auto& offer : offers) {
+        std::vector<int> weights;
+        weights.reserve(candidates.size());
+        for (const auto& event : candidates) {
+            weights.push_back(event.rare ? rare_weight : common_weight);
+        }
+        const auto index = std::discrete_distribution<std::size_t>(weights.begin(), weights.end())(random);
+        offer = candidates[index].id;
+        candidates.erase(candidates.begin() + index);
+    }
+    offered_events = offers;
+}
+
+bool GameState::choose_event(EventId id)
+{
+    if (phase != GamePhase::Loot || !offered_events ||
+        std::find(offered_events->begin(), offered_events->end(), id) == offered_events->end()) {
+        return false;
+    }
+    chosen_event = id;
+    phase = GamePhase::Event;
+    return true;
+}
+
+bool GameState::complete_event()
+{
+    if (phase != GamePhase::Event || !chosen_event) {
+        return false;
+    }
+    phase = GamePhase::Well;
+    return true;
+}
+
 void GameState::advance_area()
 {
-    if (phase == GamePhase::Loot) {
+    if (phase == GamePhase::Well) {
         ++area;
         restore_pet_health();
         phase = GamePhase::Craft;
         offered_battles.reset();
         chosen_battle.reset();
         active_combat.reset();
+        offered_events.reset();
+        chosen_event.reset();
     }
 }
 

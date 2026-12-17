@@ -32,6 +32,13 @@ struct TrinketDefinition
     const char* description;
 };
 
+struct EventDefinition
+{
+    EventId id;
+    const char* name;
+    bool rare = false;
+};
+
 class ContentRegistry
 {
 public:
@@ -40,6 +47,8 @@ public:
     const ResourceDefinition* find_resource(ResourceId id) const;
     std::vector<ResourceId> resource_ids() const;
     const TrinketDefinition* find_trinket(TrinketId id) const;
+    const std::vector<EventDefinition>& events() const;
+    const EventDefinition* find_event(EventId id) const;
     const std::array<CharacterDefinition, 3>& characters() const { return character_definitions; }
 
 private:

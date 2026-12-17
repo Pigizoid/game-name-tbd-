@@ -67,6 +67,8 @@ struct BattleOffer
     std::vector<BattleEnemy> enemies;
 };
 
+using EventOffers = std::array<EventId, 3>;
+
 struct GameState
 {
     GamePhase phase = GamePhase::Boot;
@@ -99,6 +101,11 @@ struct GameState
     BattleCombat* combat() { return active_combat ? &*active_combat : nullptr; }
     const BattleCombat* combat() const { return active_combat ? &*active_combat : nullptr; }
     void finish_battle(bool won);
+    const std::optional<EventOffers>& event_offers() const { return offered_events; }
+    void prepare_event_offers(const ContentRegistry& content);
+    bool choose_event(EventId id);
+    std::optional<EventId> current_event() const { return chosen_event; }
+    bool complete_event();
     void advance_area();
 
 private:
@@ -106,6 +113,8 @@ private:
     std::optional<std::array<BattleOffer, 3>> offered_battles;
     std::optional<std::size_t> chosen_battle;
     std::optional<BattleCombat> active_combat;
+    std::optional<EventOffers> offered_events;
+    std::optional<EventId> chosen_event;
     void remove_trailing_team_gaps();
     const Tile* tile_at(SocketAddress address) const;
     Tile* tile_at(SocketAddress address);

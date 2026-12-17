@@ -439,7 +439,7 @@ No separate scenes are planned for pet formation, battle results, pet discovery,
 
 Battle resolves the active formations automatically and sends the player to Loot on victory or Game Over on defeat. Strike uses the unit's attack, Guard grants 1 shield, and Mend restores 1 HP. During Frenzy, the bonus hit resolves after the outcome, using the frontmost opponent at that moment. In Bloodlust, Guard and Mend are skipped without a pop or energy cost. A Bloodlust round with no damage or shield spent currently ends the battle as a stalemate and sends the player to Game Over.
 
-The event screens use placeholder choices for navigation. Confirming the Well advances the area, resets its battle offers, and returns to Craft. Event rewards and bucket capacity and retention rules remain planned.
+Choose Event draws three distinct names from the event catalogue and keeps the offers for the current area. Hovering fades the other two offers. The Event scene shows the selected encounter's name and continues to Well. Confirming the Well advances the area, resets the offers, and returns to Craft. Event preview assets, encounter rules and rewards, and bucket retention remain planned.
 
 ### Rough scene navigation
 

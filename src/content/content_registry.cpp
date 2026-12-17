@@ -50,4 +50,55 @@ const TrinketDefinition* ContentRegistry::find_trinket(TrinketId id) const
     return id == BrassBell ? &bell : nullptr;
 }
 
+const std::vector<EventDefinition>& ContentRegistry::events() const
+{
+    static const std::vector<EventDefinition> definitions{
+        {EventId::Trader, "The Trader"},
+        {EventId::ScrapHeap, "Scrap Heap"},
+        {EventId::TollTroll, "Toll Troll"},
+        {EventId::Storehouse, "Storehouse"},
+        {EventId::Stones, "The Stones"},
+        {EventId::Kennel, "Kennel", true},
+        {EventId::Burrow, "Burrow"},
+        {EventId::Den, "The Den"},
+        {EventId::Trail, "The Trail"},
+        {EventId::Rest, "The Rest"},
+        {EventId::Workshop, "The Workshop", true},
+        {EventId::Cabinet, "The Cabinet"},
+        {EventId::Toymaker, "The Toymaker"},
+        {EventId::Quarry, "Quarry", true},
+        {EventId::Pawnshop, "The Pawnshop"},
+        {EventId::Campsite, "Campsite"},
+        {EventId::WatchTower, "Watch Tower"},
+        {EventId::ArmsDealer, "Arms Dealer"},
+        {EventId::WarBanner, "War Banner"},
+        {EventId::Musket, "The Musket"},
+        {EventId::Library, "The Library"},
+        {EventId::RoundTable, "The Round Table"},
+        {EventId::Anvil, "The Anvil", true},
+        {EventId::Spare, "Spare", true},
+        {EventId::Kiln, "The Kiln"},
+        {EventId::ClockTower, "Clock Tower"},
+        {EventId::Ritual, "Ritual"},
+        {EventId::BigBucket, "Big Bucket"},
+        {EventId::House, "The House"},
+        {EventId::Book, "The Book"},
+        {EventId::Salon, "Salon"},
+        {EventId::Mines, "Mines", true},
+        {EventId::Cemetery, "Cemetery"},
+        {EventId::Shop, "Shop"},
+        {EventId::PetShop, "Pet Shop"}
+    };
+    return definitions;
+}
+
+const EventDefinition* ContentRegistry::find_event(EventId id) const
+{
+    const auto& definitions = events();
+    const auto found = std::find_if(definitions.begin(), definitions.end(), [id](const auto& event) {
+        return event.id == id;
+    });
+    return found == definitions.end() ? nullptr : &*found;
+}
+
 } // namespace Rogu

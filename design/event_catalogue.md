@@ -17,31 +17,31 @@ Each event should have a stable ID, a display name, hover presentation, offer ru
 4. **Storehouse.** Deposit any amount of resources from the battle. If the player deposits resources, the Storehouse keeps appearing among event offers until chosen. On that return visit, retrieve all deposited resources. The Storehouse then stops appearing for the rest of the run.
    - **Hover preview.** A large metal shutter door opens very slowly. It reveals an empty room on the first visit and random piles of resources on the second visit.
 5. **The Stones.** Take one of three offered common resources for free.
-   - **Hover preview.** Grassy fields under a blue sky, reminiscent of the old Windows wallpaper. Square stone platforms dot the field at varying distances from the viewer.
+   - **Hover preview.** Grassy fields under a blue sky, reminiscent of the old Windows wallpaper. Square stone platforms dot the field at varying distances from the viewer. Wispy, faceted clouds drift across the sky at different speeds.
 
 ## Pets
 
 6. **Kennel (rare).** Take one new pet from a choice of three.
-   - **Hover preview.** A few dog kennels dot a muddy landscape under a dark sky. Occasionally, a random pet peeks out from inside one of the kennels.
+   - **Hover preview.** Six dog kennels sit at different angles and depths across a muddy landscape under a dark sky. Occasionally, a generated pet tile grid peeks out from one of the doorways.
 7. **Burrow.** Add one tile to an existing pet of the player's choice.
    - **Hover preview.** A large dirt hole in grassy ground fills most of the background. The interior is dark and barely visible, and small grey particles float out of the opening.
 8. **The Den.** Fight three enemies. On victory, choose one of those three enemies to keep as a pet.
    - **Hover preview.** A cave entrance opens in the side of a wall above muddy, grassy ground. Random pets come and go through the entrance.
 9. **The Trail.** Choose one of six events. That event is guaranteed to appear among the next set of event offers.
-   - **Hover preview.** A wooden signpost stands at a fork in a dirt path, with an arrow-shaped sign pointing down each branch. The signpost sways in the wind.
+   - **Hover preview.** A wooden signpost stands on the grass between the two branches of a dirt path, set back from the fork. An arrow-shaped sign points down each branch. The signpost sways in the wind.
 10. **The Rest.** Choose a pet and give it +5 HP, +1 Damage, or +5 Shield.
     - **Hover preview.** A small campfire burns in the dark, with particles flickering around the flames and drifting away from them.
 
 ## Trinkets
 
 11. **The Workshop (rare).** Take one of three offered trinkets for free.
-    - **Hover preview.** A wooden table similar to The Trader's, with trinkets resting on the tabletop and scattered around it.
+    - **Hover preview.** A wooden table similar to The Trader's, with trinkets from the game's catalogue resting on the tabletop and scattered around it.
 12. **The Cabinet.** Take a copy of a trinket the player already owns.
     - **Hover preview.** Five filing cabinets stand in the background. Their drawers open and close at random.
 13. **The Toymaker.** Trade two resources for a random trinket. The player can make this trade up to twice per visit.
     - **Hover preview.** A wooden table like The Workshop's, with both trinkets and resources scattered on and around it.
 14. **Quarry (rare).** Fight an encounter and earn a rare trinket on victory.
-    - **Hover preview.** A vast open-pit quarry with ramps climbing out of the pit. Pets look tiny in the distance as they climb. When they round a corner in the ramp, they slowly fade away before reaching the higher levels.
+    - **Hover preview.** A vast open-pit quarry with switchback ramps cut into the terraced rock walls. Pets look tiny in the distance as they climb. When they round a corner in the ramp, they slowly fade away before reaching the higher levels.
 15. **The Pawnshop.** Give up a trinket to take one of three offered rare resources.
     - **Hover preview.** A wooden table like The Trader's displays a set of trinkets on ornate pedestals.
 

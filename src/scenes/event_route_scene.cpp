@@ -69,6 +69,8 @@ EventRouteScene::EventRouteScene()
 void EventRouteScene::enter(const SceneContext& context)
 {
     SharedSceneHelpers::enter(context);
+    Graphics::reset_camera();
+    preview.show(std::nullopt, nullptr, {});
     hovered = pressed = -1;
     offer_opacity.fill(1.0);
     if (context.game_state && context.content) {
@@ -91,6 +93,11 @@ SceneOutput EventRouteScene::update(const SceneInput& input)
         }
     }
     const bool previewing = hovered >= 0 && hovered < OfferCount;
+    if (state) {
+        const auto event = previewing ? std::optional<EventId>{(*state->event_offers())[hovered]} : std::nullopt;
+        preview.show(event, scene_context().content, state->resources);
+        preview.update(input.delta_time);
+    }
     const double fade_step = std::clamp(input.delta_time / FadeSeconds, 0.0, 1.0);
     for (int i = 0; i < OfferCount; ++i) {
         auto& opacity = offer_opacity[i];
@@ -124,6 +131,7 @@ void EventRouteScene::render()
     int width = 0, height = 0;
     Graphics::screen_size(width, height);
     Graphics::draw_ui_rect(0, 0, width, height, {24, 35, 31});
+    preview.render(width, height);
     constexpr int title_scale = 4;
     const int title_width = (static_cast<int>(std::string_view(scene_title()).size()) * 6 - 1) * title_scale;
     Graphics::draw_ui_text((width - title_width) / 2, height - 59, scene_title(), Cream, title_scale);

@@ -12,7 +12,7 @@ using ResourceId = std::uint32_t;
 using PetId = std::uint32_t;
 using TileId = std::uint32_t;
 using TrinketId = std::uint32_t;
-inline constexpr TrinketId BrassBell = 1;
+inline constexpr TrinketId TopHat = 1;
 
 namespace StarterResource {
 inline constexpr ResourceId TurnStart = 1;

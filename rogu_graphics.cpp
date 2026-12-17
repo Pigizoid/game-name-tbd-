@@ -4627,6 +4627,7 @@ namespace Graphics {
             std::vector<::Triangle3D> triangles;
             ::Vec3 local_centre;
             double local_radius = 0.0;
+            double average_alpha = 1.0;
         };
 
         std::unordered_map<const Mesh*, CachedMesh> mesh_cache;
@@ -5021,7 +5022,9 @@ namespace Graphics {
 
     void mark_mesh_changed(Mesh& mesh)
     {
-        ++mesh.revision;
+        // A newly created mesh can reuse an address already present in the renderer cache.
+        static uint64_t next_revision = 0;
+        mesh.revision = ++next_revision;
     }
 
     bool Input::key_down(Key key) const
@@ -5455,12 +5458,15 @@ namespace Graphics {
 
                 if (!cached.triangles.empty()) {
                     ::Vec3 centre{};
+                    double alpha_sum = 1.0;
                     const size_t vertex_count = cached.triangles.size() * 3;
                     for (const ::Triangle3D& triangle : cached.triangles) {
                         centre.x += triangle.point1.x + triangle.point2.x + triangle.point3.x;
                         centre.y += triangle.point1.y + triangle.point2.y + triangle.point3.y;
                         centre.z += triangle.point1.z + triangle.point2.z + triangle.point3.z;
+                        alpha_sum += triangle.point1.a + triangle.point2.a + triangle.point3.a;
                     }
+                    cached.average_alpha = alpha_sum / (vertex_count + 1);
                     centre.x /= static_cast<double>(vertex_count);
                     centre.y /= static_cast<double>(vertex_count);
                     centre.z /= static_cast<double>(vertex_count);
@@ -5510,6 +5516,7 @@ namespace Graphics {
                         point->x = rotated_point.x + item.transform.position.x;
                         point->y = rotated_point.y + item.transform.position.y;
                         point->z = rotated_point.z + item.transform.position.z;
+                        point->a *= std::clamp(item.transform.opacity, 0.0, 1.0);
                     }
                 }
 
@@ -5517,6 +5524,8 @@ namespace Graphics {
                 if (triangle_count > 0) {
                     cached_mesh_indices.push_back(static_cast<int>(::meshes.size()));
                     ::create_mesh("render_list_mesh", triangle_count);
+                    std::get<3>(::meshes.back().average_col) = cached.average_alpha *
+                                                              std::clamp(item.transform.opacity, 0.0, 1.0);
                 } else {
                     cached_mesh_indices.push_back(-1);
                 }
@@ -5540,6 +5549,7 @@ namespace Graphics {
                     point->x = rotated.x + transform.position.x;
                     point->y = rotated.y + transform.position.y;
                     point->z = rotated.z + transform.position.z;
+                    point->a *= std::clamp(transform.opacity, 0.0, 1.0);
                 }
             };
 
@@ -5552,6 +5562,7 @@ namespace Graphics {
 
                 const CachedMesh& cached = mesh_cache[item.mesh];
                 Mesh3D& mesh = ::meshes[mesh_index];
+                std::get<3>(mesh.average_col) = cached.average_alpha * std::clamp(item.transform.opacity, 0.0, 1.0);
                 Quaternion rotation = Quaternion::identity();
                 rotation = fromAxisAngle({1, 0, 0}, item.transform.rotation.x) * rotation;
                 rotation = fromAxisAngle({0, 1, 0}, item.transform.rotation.y) * rotation;

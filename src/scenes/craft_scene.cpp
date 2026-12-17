@@ -2,6 +2,7 @@
 
 #include "../presentation/combat_stat_visuals.h"
 #include "../presentation/resource_visuals.h"
+#include "../presentation/trinket_visuals.h"
 #include "../presentation/ui_shapes.h"
 
 #include <algorithm>
@@ -333,20 +334,12 @@ BoardHit hit_board(const GameState& state, std::size_t pet, int x, int y)
     return {contains(board, x, y), std::nullopt};
 }
 
-void draw_trinket(int x, int y, int scale, Colour colour = Gold)
-{
-    fill({x - 2 * scale, y - scale, 5 * scale, 4 * scale}, colour);
-    fill({x - 3 * scale, y - 2 * scale, 7 * scale, scale}, colour);
-    fill({x, y - 4 * scale, scale, scale}, colour);
-    fill({x, y + 3 * scale, scale, scale}, colour);
-}
-
 std::string pet_name(const PetState& pet)
 {
     return pet.id == 1 ? "STARTER PET" : "PET " + std::to_string(pet.id);
 }
 
-void draw_pet_header(const PetState& pet, bool hovering_trinket, bool trinket_held)
+void draw_pet_header(const ContentRegistry* content, const PetState& pet, bool hovering_trinket, bool trinket_held)
 {
     Graphics::draw_ui_text(301, 623, pet_name(pet).c_str(), Cream, 3);
     draw_combat_stats(301, 597, pet.stats);
@@ -356,7 +349,7 @@ void draw_pet_header(const PetState& pet, bool hovering_trinket, bool trinket_he
     constexpr int trinket_y = PetTrinket.y + PetTrinket.height / 2;
     frame(PetTrinket, hovering_trinket ? Gold : Border, {39, 45, 41});
     if (pet.trinket && !trinket_held) {
-        draw_trinket(trinket_x, trinket_y, 2);
+        draw_trinket_icon(content, *pet.trinket, trinket_x, trinket_y, 2);
     } else {
         centered_text(trinket_x, trinket_y - 3, "-", Muted, 1);
     }
@@ -565,7 +558,7 @@ void draw_team(const ContentRegistry* content, const GameState& state,
         if (gear.width >= 14) {
             frame(gear, Border, {24, 32, 29});
             if (team_pet->trinket && (!trinket || !trinket->equipped || trinket->index != index)) {
-                draw_trinket(gear.x + gear.width / 2, gear.y + gear.height / 2, 1);
+                draw_trinket_icon(content, *team_pet->trinket, gear.x + gear.width / 2, gear.y + gear.height / 2, 1);
             }
         }
     }
@@ -795,7 +788,7 @@ void CraftScene::render()
                            {bounds.x + 7, bounds.y + 5, bounds.width - 14, bounds.height - 10});
             } else if (inventory == CraftInventory::Trinkets &&
                        !(trinket && !trinket->equipped && trinket->index == index)) {
-                draw_trinket(bounds.x + 27, bounds.y + 26, 3);
+                draw_trinket_icon(context.content, state.trinkets[index], bounds.x + 27, bounds.y + 26, 3);
             }
         }
         if (count == 0) {
@@ -819,7 +812,7 @@ void CraftScene::render()
             draw_tiles(context.content, *selected, zoom_rect(from, BoardArea, zoom), board.socket, origin, drop);
             if (settled) {
                 const bool holding = trinket && trinket->equipped && trinket->index == *focused_pet;
-                draw_pet_header(*selected, contains(PetTrinket, mouse_x, mouse_y), holding);
+                draw_pet_header(context.content, *selected, contains(PetTrinket, mouse_x, mouse_y), holding);
             }
         }
 
@@ -910,7 +903,9 @@ void CraftScene::render()
                 draw_tiles(context.content, *preview, {mouse_x + 10, mouse_y + 10, 55, 55});
             }
         } else if (trinket) {
-            draw_trinket(mouse_x + 17, mouse_y + 18, 3);
+            if (const auto id = state.trinket_at(*trinket)) {
+                draw_trinket_icon(context.content, *id, mouse_x + 17, mouse_y + 18, 3);
+            }
         }
     }
     draw_buttons();

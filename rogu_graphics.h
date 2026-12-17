@@ -99,6 +99,7 @@ namespace Graphics {
         // Euler rotation in radians, applied X then Y then Z.
         Vec3 rotation;
         Vec3 scale{1.0, 1.0, 1.0};
+        double opacity = 1.0;
     };
 
     struct RenderItem {

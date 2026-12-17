@@ -26,10 +26,14 @@ struct CharacterDefinition
     const char* name;
 };
 
+enum class TrinketAppearance { Generic, TopHat };
+
 struct TrinketDefinition
 {
+    TrinketId id;
     const char* name;
     const char* description;
+    TrinketAppearance appearance = TrinketAppearance::Generic;
 };
 
 struct EventDefinition
@@ -46,6 +50,7 @@ public:
     void add_resource(ResourceDefinition definition);
     const ResourceDefinition* find_resource(ResourceId id) const;
     std::vector<ResourceId> resource_ids() const;
+    const std::vector<TrinketDefinition>& trinkets() const;
     const TrinketDefinition* find_trinket(TrinketId id) const;
     const std::vector<EventDefinition>& events() const;
     const EventDefinition* find_event(EventId id) const;

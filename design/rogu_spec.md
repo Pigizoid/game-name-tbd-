@@ -117,7 +117,7 @@ These are averages rather than fixed values. Individual pets may differ.
 - Open Craft on the team formation. Click a team pet to zoom into its socket board within the same workspace. The X control zooms back to the formation.
 - Use the shared heart, sword, and shield icons for health, attack, and defence in Craft, Battle Select, and Battle. Craft shows a single full-health value.
 - Use Resources, Pets, and Trinkets inventory tabs. The Pets tab holds reserves. Drag pets between the reserve and the team or drag across the team to change formation order. An occupied slot swaps pets when the team is at capacity. Size the formation to show additional slots when capacity grows.
-- Drag a trinket onto a team pet or its slot on the socket board. Drag an equipped trinket back into the Trinkets tab to store it. The prototype gives every character one Brass Bell to try equipping and unequipping.
+- Drag a trinket onto a team pet or its slot on the socket board. Drag an equipped trinket back into the Trinkets tab to store it. The prototype gives every character one Top Hat to try equipping and unequipping.
 - Tile inspection is a later interaction. Clicking a tile can bring it forward and zoom it in for a close-up.
 - Frame the pet workspace with the dark grey border shown in the Craft mockup. Build a ring from paired outer and inner points, with each pair connected to its neighbors by two triangles. Anchor the outer rim and give the inner points small, smoothly changing offsets. Use subtle variations in grey across the triangles. The border is decorative and the control hit areas stay fixed.
 - The first prototype initializes the shared starting loadout and supports resource placement. Resource effects stay inactive while the crafting state and interactions are built.
@@ -208,7 +208,7 @@ Pets have their own innate combat stats, while tiles can add to or modify those 
 
 Trinkets provide special passive effects. They are stored separately from resources and do not use well bucket capacity.
 
-Events are the source of found trinkets. The starting Brass Bell is a test item supplied by the Craft prototype.
+Events are the source of found trinkets. The starting Top Hat is a test item supplied by the Craft prototype.
 
 Possible trinket effects include:
 - +10 HP.
@@ -439,7 +439,7 @@ No separate scenes are planned for pet formation, battle results, pet discovery,
 
 Battle resolves the active formations automatically and sends the player to Loot on victory or Game Over on defeat. Strike uses the unit's attack, Guard grants 1 shield, and Mend restores 1 HP. During Frenzy, the bonus hit resolves after the outcome, using the frontmost opponent at that moment. In Bloodlust, Guard and Mend are skipped without a pop or energy cost. A Bloodlust round with no damage or shield spent currently ends the battle as a stalemate and sends the player to Game Over.
 
-Choose Event draws three distinct names from the event catalogue and keeps the offers for the current area. Hovering fades the other two offers. The Event scene shows the selected encounter's name and continues to Well. Confirming the Well advances the area, resets the offers, and returns to Craft. Event preview assets, encounter rules and rewards, and bucket retention remain planned.
+Choose Event temporarily offers The Toymaker, Quarry, and The Pawnshop for testing their hover previews. The weighted draw of three distinct names can be restored by disabling the preview override. Hovering fades the other two offers. The Event scene shows the selected encounter's name and continues to Well. Confirming the Well advances the area, resets the offers, and returns to Craft. Encounter rules and rewards, the remaining hover previews, and bucket retention remain planned.
 
 ### Rough scene navigation
 

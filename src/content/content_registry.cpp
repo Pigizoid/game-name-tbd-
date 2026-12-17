@@ -44,10 +44,21 @@ std::vector<ResourceId> ContentRegistry::resource_ids() const
     return ids;
 }
 
+const std::vector<TrinketDefinition>& ContentRegistry::trinkets() const
+{
+    static const std::vector<TrinketDefinition> definitions{
+        {TopHat, "Top Hat", "A tall hat for testing equipment on a pet.", TrinketAppearance::TopHat}
+    };
+    return definitions;
+}
+
 const TrinketDefinition* ContentRegistry::find_trinket(TrinketId id) const
 {
-    static constexpr TrinketDefinition bell{"Brass Bell", "A trinket for testing equipment on a pet."};
-    return id == BrassBell ? &bell : nullptr;
+    const auto& definitions = trinkets();
+    const auto found = std::find_if(definitions.begin(), definitions.end(), [id](const auto& trinket) {
+        return trinket.id == id;
+    });
+    return found == definitions.end() ? nullptr : &*found;
 }
 
 const std::vector<EventDefinition>& ContentRegistry::events() const

@@ -1,4 +1,5 @@
 #include "character_select_scene.h"
+#include "../presentation/mesh_shapes.h"
 #include "../presentation/resource_visuals.h"
 
 #include <algorithm>
@@ -15,6 +16,9 @@ namespace {
 using Graphics::Colour;
 using Graphics::Mesh;
 using Graphics::Vec3;
+using MeshShapes::add_box;
+using MeshShapes::add_quad;
+using MeshShapes::shade;
 
 constexpr Vec3 WardrobePosition{0.0, 0.24, 9.2};
 constexpr double CabinetFloor = -2.10;
@@ -47,39 +51,6 @@ constexpr double PowersPanelBottom = -1.46;
 constexpr double PowersPanelTop = 0.35;
 constexpr Colour DoorPanelColour{99, 56, 37};
 constexpr Colour RightPanelColour{132, 74, 45};
-
-void add_quad(Mesh& mesh, const std::array<Vec3, 4>& vertices, Colour colour)
-{
-    const int first = static_cast<int>(mesh.vertices.size());
-    mesh.vertices.insert(mesh.vertices.end(), vertices.begin(), vertices.end());
-    mesh.triangles.push_back({first, first + 1, first + 2});
-    mesh.triangles.push_back({first, first + 2, first + 3});
-    mesh.triangle_colours.insert(mesh.triangle_colours.end(), 2, colour);
-}
-
-Colour shade(Colour colour, double factor)
-{
-    return {static_cast<int>(colour.r * factor), static_cast<int>(colour.g * factor),
-            static_cast<int>(colour.b * factor)};
-}
-
-void add_box(Mesh& mesh, Vec3 low, Vec3 high, Colour colour)
-{
-    const Vec3 a{low.x, low.y, low.z};
-    const Vec3 b{low.x, high.y, low.z};
-    const Vec3 c{high.x, high.y, low.z};
-    const Vec3 d{high.x, low.y, low.z};
-    const Vec3 e{low.x, low.y, high.z};
-    const Vec3 f{low.x, high.y, high.z};
-    const Vec3 g{high.x, high.y, high.z};
-    const Vec3 h{high.x, low.y, high.z};
-    add_quad(mesh, {a, b, c, d}, colour);
-    add_quad(mesh, {h, g, f, e}, shade(colour, 0.80));
-    add_quad(mesh, {e, f, b, a}, shade(colour, 0.72));
-    add_quad(mesh, {d, c, g, h}, shade(colour, 0.84));
-    add_quad(mesh, {b, f, g, c}, shade(colour, 1.18));
-    add_quad(mesh, {e, a, d, h}, shade(colour, 0.64));
-}
 
 Mesh make_cabinet()
 {

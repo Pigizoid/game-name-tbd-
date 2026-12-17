@@ -1,9 +1,9 @@
 #include "game_state.h"
+#include "pet_grid_generator.h"
 
 #include "../content/content_registry.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <cstdlib>
 #include <random>
@@ -45,55 +45,8 @@ std::vector<ResourceId> roll_guaranteed_loot(const std::vector<ResourceId>& pool
     return loot;
 }
 
-PetGrid generate_enemy_grid(const std::vector<ResourceId>& triggers,
-                            const std::vector<ResourceId>& outcomes,
-                            const std::vector<ResourceId>& final_tile_outcomes,
-                            std::mt19937& random)
-{
-    const auto count = std::uniform_int_distribution<std::size_t>(1, 4)(random);
-    constexpr std::array<GridPosition, 4> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-    std::vector<GridPosition> footprint{{0, 0}};
-    while (footprint.size() < count) {
-        std::vector<GridPosition> open;
-        for (const auto cell : footprint) {
-            for (const auto direction : directions) {
-                const GridPosition next{cell.x + direction.x, cell.y + direction.y};
-                if (std::find(footprint.begin(), footprint.end(), next) == footprint.end() &&
-                    std::find(open.begin(), open.end(), next) == open.end()) {
-                    open.push_back(next);
-                }
-            }
-        }
-        footprint.push_back(open[std::uniform_int_distribution<std::size_t>(0, open.size() - 1)(random)]);
-    }
-
-    const auto [left, right] = std::minmax_element(footprint.begin(), footprint.end(),
-        [](GridPosition a, GridPosition b) { return a.x < b.x; });
-    const auto [top, bottom] = std::minmax_element(footprint.begin(), footprint.end(),
-        [](GridPosition a, GridPosition b) { return a.y < b.y; });
-    const int width = right->x - left->x + 1;
-    const int height = bottom->y - top->y + 1;
-    PetGrid grid{width, height, std::vector<std::optional<Tile>>(width * height)};
-    for (std::size_t index = 0; index < footprint.size(); ++index) {
-        const auto position = footprint[index];
-        Tile tile{static_cast<TileId>(index + 1)};
-        tile.sockets[0] = random_resource(triggers, random);
-        const bool has_right = std::find(footprint.begin(), footprint.end(),
-                                         GridPosition{position.x + 1, position.y}) != footprint.end();
-        const auto& tile_outcomes = has_right ? outcomes : final_tile_outcomes;
-        const int outcome_count = std::uniform_int_distribution<int>(1, 3)(random);
-        for (int i = 1; i <= outcome_count; ++i) {
-            tile.sockets[i] = random_resource(tile_outcomes, random);
-        }
-        grid.at({position.x - left->x, position.y - top->y}) = tile;
-    }
-    return grid;
-}
-
 BattleOffer generate_battle_offer(const std::vector<ResourceId>& resource_ids,
-                                  const std::vector<ResourceId>& triggers,
-                                  const std::vector<ResourceId>& outcomes,
-                                  const std::vector<ResourceId>& final_tile_outcomes,
+                                  const PetGridGenerator& grid_generator,
                                   std::mt19937& random)
 {
     std::uniform_int_distribution<int> party_size(1, 5);
@@ -115,7 +68,7 @@ BattleOffer generate_battle_offer(const std::vector<ResourceId>& resource_ids,
         const int hp = health(random);
         offer.enemies.push_back({names[kind], {hp, hp, attack(random), defence(random)},
                                  static_cast<std::uint32_t>(random()), triangle_count(random),
-                                 generate_enemy_grid(triggers, outcomes, final_tile_outcomes, random)});
+                                 grid_generator.generate(random)});
     }
     const bool has_turn_start = std::any_of(offer.enemies.begin(), offer.enemies.end(),
         [](const BattleEnemy& enemy) {
@@ -181,7 +134,7 @@ void GameState::start_new_run()
     team_capacity = StartingTeamCapacity;
     resources = {StarterResource::TurnStart, StarterResource::WhenHit, StarterResource::Strike,
                  StarterResource::Guard, StarterResource::Mend, StarterResource::RelayRight};
-    trinkets = {BrassBell};
+    trinkets = {TopHat};
     active_combat.reset();
     offered_battles.reset();
     chosen_battle.reset();
@@ -408,30 +361,16 @@ void GameState::prepare_battle_offers(const ContentRegistry& content)
     if (phase != GamePhase::Craft || offered_battles) {
         return;
     }
-    const auto resource_ids = content.resource_ids();
-    std::vector<ResourceId> triggers;
-    std::vector<ResourceId> outcomes;
-    std::vector<ResourceId> final_tile_outcomes;
-    for (auto resource : resource_ids) {
-        const auto* definition = content.find_resource(resource);
-        assert(definition);
-        if (definition->role == ResourceDefinition::Role::Trigger) {
-            triggers.push_back(resource);
-        } else {
-            outcomes.push_back(resource);
-            if (resource != StarterResource::RelayRight) {
-                final_tile_outcomes.push_back(resource);
-            }
-        }
-    }
-    if (triggers.empty() || final_tile_outcomes.empty()) {
+    const PetGridGenerator grid_generator(content);
+    if (!grid_generator.can_generate()) {
         return;
     }
+    const auto resource_ids = content.resource_ids();
     std::mt19937 random(std::random_device{}());
     offered_battles = std::array{
-        generate_battle_offer(resource_ids, triggers, outcomes, final_tile_outcomes, random),
-        generate_battle_offer(resource_ids, triggers, outcomes, final_tile_outcomes, random),
-        generate_battle_offer(resource_ids, triggers, outcomes, final_tile_outcomes, random)};
+        generate_battle_offer(resource_ids, grid_generator, random),
+        generate_battle_offer(resource_ids, grid_generator, random),
+        generate_battle_offer(resource_ids, grid_generator, random)};
 }
 
 bool GameState::choose_battle(std::size_t index)
@@ -475,6 +414,13 @@ void GameState::finish_battle(bool won)
 void GameState::prepare_event_offers(const ContentRegistry& content)
 {
     if (phase != GamePhase::Loot || offered_events) {
+        return;
+    }
+
+    // Disable this preview override to restore the weighted draw below.
+    constexpr bool preview_event_batch = true;
+    if (preview_event_batch) {
+        offered_events = EventOffers{EventId::Toymaker, EventId::Quarry, EventId::Pawnshop};
         return;
     }
 

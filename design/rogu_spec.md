@@ -378,6 +378,12 @@ The event and battle locations may sometimes have special variations. For exampl
 
 This creates route choice while preserving the intended sequence of location types.
 
+### Event selection and encounters
+
+After Loot, the player chooses from three event names. Hovering over a name shows that event's background and 3D effect. The other two offer buttons fade out during the preview. The name and hover preview give players clues they can learn across runs. Selecting an offer opens that event.
+
+See the [event catalogue](event_catalogue.md) for encounter mechanics, hover previews, and open rules.
+
 ### Battle selection
 
 - Generate three battle offers independently for each area. The current prototype generates lineups of one to five enemies, with randomized stats and one to four tiles per enemy. Grow a connected board by adding each tile in an empty orthogonal space beside the existing footprint. Relay Right can roll where a tile exists immediately to the right. If no tile rolls a turn-start trigger, there is a 90% chance to add one by replacing a trigger on a randomly chosen enemy tile.

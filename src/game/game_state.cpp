@@ -420,7 +420,7 @@ void GameState::prepare_event_offers(const ContentRegistry& content)
     // Disable this preview override to restore the weighted draw below.
     constexpr bool preview_event_batch = true;
     if (preview_event_batch) {
-        offered_events = EventOffers{EventId::Toymaker, EventId::Quarry, EventId::Pawnshop};
+        offered_events = EventOffers{EventId::Trader, EventId::ScrapHeap, EventId::TollTroll};
         return;
     }
 

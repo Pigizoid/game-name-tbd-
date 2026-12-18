@@ -439,7 +439,7 @@ No separate scenes are planned for pet formation, battle results, pet discovery,
 
 Battle resolves the active formations automatically and sends the player to Loot on victory or Game Over on defeat. Strike uses the unit's attack, Guard grants 1 shield, and Mend restores 1 HP. During Frenzy, the bonus hit resolves after the outcome, using the frontmost opponent at that moment. In Bloodlust, Guard and Mend are skipped without a pop or energy cost. A Bloodlust round with no damage or shield spent currently ends the battle as a stalemate and sends the player to Game Over.
 
-Choose Event temporarily offers The Toymaker, Quarry, and The Pawnshop for testing their hover previews. The weighted draw of three distinct names can be restored by disabling the preview override. Hovering fades the other two offers. The Event scene shows the selected encounter's name and continues to Well. Confirming the Well advances the area, resets the offers, and returns to Craft. Encounter rules and rewards, the remaining hover previews, and bucket retention remain planned.
+Choose Event temporarily offers The Trader, Scrap Heap, and Toll Troll. The weighted draw of three distinct names can be restored by disabling the preview override. Hovering fades the other two offers. The Event scene shows the selected encounter's name and continues to Well. Confirming the Well advances the area, resets the offers, and returns to Craft. Encounter rules, rewards, and bucket retention remain planned.
 
 ### Rough scene navigation
 

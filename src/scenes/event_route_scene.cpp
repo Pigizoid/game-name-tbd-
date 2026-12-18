@@ -70,7 +70,7 @@ void EventRouteScene::enter(const SceneContext& context)
 {
     SharedSceneHelpers::enter(context);
     Graphics::reset_camera();
-    preview.show(std::nullopt, nullptr, {});
+    preview.show(std::nullopt, nullptr);
     hovered = pressed = -1;
     offer_opacity.fill(1.0);
     if (context.game_state && context.content) {
@@ -95,7 +95,7 @@ SceneOutput EventRouteScene::update(const SceneInput& input)
     const bool previewing = hovered >= 0 && hovered < OfferCount;
     if (state) {
         const auto event = previewing ? std::optional<EventId>{(*state->event_offers())[hovered]} : std::nullopt;
-        preview.show(event, scene_context().content, state->resources);
+        preview.show(event, scene_context().content, state);
         preview.update(input.delta_time);
     }
     const double fade_step = std::clamp(input.delta_time / FadeSeconds, 0.0, 1.0);

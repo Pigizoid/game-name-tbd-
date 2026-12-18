@@ -112,6 +112,29 @@ void add_arrow_board(Mesh& mesh, double direction, double height, double depth)
 
 } // namespace
 
+Mesh make_night_woodline()
+{
+    Mesh mesh;
+    for (int i = -11; i <= 11; ++i) {
+        const double x = i * 1.95 + 0.49 * std::sin(i * 2.0);
+        const double z = 26.0 + 6.8 * std::abs(std::sin(i * 1.6));
+        const double height = 1.85 + 1.53 * std::abs(std::cos(i * 2.27));
+        const double width = height * (0.26 + 0.07 * std::abs(std::sin(i * 4.67)));
+        const auto colour = shade({32, 38, 40}, 0.87 + 0.17 * std::cos(i * 2.57));
+        add_box(mesh, {x - 0.075, GroundHeight, z}, {x + 0.075, GroundHeight + height * 0.55, z + 0.14},
+                {36, 34, 35});
+        for (double tier : {0.18, 0.38, 0.59}) {
+            const double y = GroundHeight + height * tier;
+            const double half = width * (1.11 - tier);
+            const Vec3 tip{x + 0.15, y + height * 0.49, z + 0.32};
+            const Vec3 fold{x, y, z - 0.23};
+            add_triangle(mesh, {{{x - half, y, z + 0.16}, tip, fold}}, colour);
+            add_triangle(mesh, {{fold, tip, {x + half, y, z + 0.08}}}, shade(colour, 0.80));
+        }
+    }
+    return mesh;
+}
+
 Mesh make_burrow()
 {
     Mesh mesh;

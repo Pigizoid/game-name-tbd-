@@ -19,5 +19,6 @@ Graphics::Mesh make_den_cliff();
 Graphics::Mesh make_trail_ground();
 Graphics::Mesh make_trail_sign();
 Graphics::Mesh make_quarry();
+Graphics::Mesh make_night_woodline();
 
 } // namespace Rogu::OutdoorEventArt
